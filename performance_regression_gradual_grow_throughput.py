@@ -765,14 +765,15 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         return status
 
     # The counters which log_s3_counters() prints: the S3 client's requests and bytes, the object storage page
-    # cache's counters, the row cache's hits and misses, the writes, the memory allocated, and the CPU time of each
-    # scheduling group. Only these labels are kept (the counters are summed over all the others, e.g. over
-    # shards): the scheduling groups of the S3 client and of the CPU time, and the page cache's kinds of reads.
+    # cache's counters, the row cache's hits and misses, the writes, the memory allocated and the memory outside
+    # LSA, and the CPU time of each scheduling group. Only these labels are kept (the counters are summed over all
+    # the others, e.g. over shards): the scheduling groups of the S3 client and of the CPU time, the page cache's
+    # kinds of reads, and the cache sizes of its estimated misses.
     S3_COUNTERS_REGEX = (
         r"^scylla_(s3_total_\w+|object_storage_page_cache_\w+|cache_(row|partition)_(hits|misses)"
-        r"|database_total_writes|memory_allocated_memory|scheduler_runtime_ms)[{ ]"
+        r"|database_total_writes|memory_allocated_memory|lsa_non_lsa_used_space_bytes|scheduler_runtime_ms)[{ ]"
     )
-    S3_COUNTERS_KEPT_LABELS = ("class", "reads", "reason", "operation", "group")
+    S3_COUNTERS_KEPT_LABELS = ("class", "reads", "reason", "operation", "group", "size")
 
     def log_s3_counters(self, label):
         """
