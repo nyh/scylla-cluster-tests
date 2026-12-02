@@ -2776,6 +2776,15 @@ If set, the gradual performance test logs the S3 client's and the caches' counte
 **type:** int
 
 
+## **perf_scylla_config_before_steps** / SCT_PERF_SCYLLA_CONFIG_BEFORE_STEPS
+
+Live-updatable Scylla options which the gradual performance test sets on every DB node (with UPDATE system.config) before a step, by the step's number, counting from 1. Example: {4: {'reader_concurrency_semaphore_cpu_concurrency': 64}}
+
+**default:** N/A
+
+**type:** dict_or_str
+
+
 ## **skip_download** / SCT_SKIP_DOWNLOAD
 
 

@@ -1,0 +1,30 @@
+# Tables on S3 without the object storage page cache, to find what limits the throughput of uncached S3 reads: use
+# instead of configurations/aws/s3-page-cache-on.yaml, after the S3 throughput-steps files in test_config.
+#
+# Run B (cache off) read only 30.8k op/s unthrottled, with the reactor 40% busy and S3 latency flat: reader
+# admission let only ~54 reads per shard in at a time and queued the rest, below its count limit (100) and its
+# memory limit. The steps below check whether more client threads raise the throughput, and whether reader
+# admission's CPU concurrency (reader_concurrency_semaphore_cpu_concurrency, default 2) is the limit: steps 1-2 run
+# with the default, steps 3-4 repeat them with it raised.
+#
+# Clear the AMI of configurations/aws/s3-page-cache-test1.yaml, so that the scylla_ami_id parameter must give Scylla.
+ami_id_db_scylla: ''
+
+# The keyspace of perf-regression-predefined-throughput-steps-s3.yaml in a bucket of the run's own, so its S3 costs
+# are billed to its billing_project (see s3_test_bucket_per_run), without the page cache.
+s3_test_bucket_per_run: true
+pre_create_keyspace: [
+  "CREATE KEYSPACE IF NOT EXISTS keyspace1 WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '3'} AND storage = {'type': 'S3', 'bucket': '$s3_test_bucket', 'endpoint': 's3.us-east-1.amazonaws.com'};",
+]
+
+# A short warm-up: without the page cache it only fills the row cache, and every read misses to S3 (run B's warm-up
+# of 120M reads cost $94 in S3 requests).
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=10000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+  "cassandra-stress read no-warmup cl=ALL n=10000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+]
+
+perf_gradual_threads: {"read": [900, 3600, 900, 3600]}
+perf_gradual_throttle_steps: {"read": ['unthrottled', 'unthrottled', 'unthrottled', 'unthrottled']}
+perf_gradual_step_duration: {"read": '10m'}
+perf_scylla_config_before_steps: {3: {'reader_concurrency_semaphore_cpu_concurrency': 64}}

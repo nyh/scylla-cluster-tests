@@ -1974,6 +1974,14 @@ class SCTConfiguration(dict):
         # UpgradeTest
         dict(name="new_scylla_repo", env="SCT_NEW_SCYLLA_REPO", type=str, help=""),
         dict(
+            name="perf_scylla_config_before_steps",
+            env="SCT_PERF_SCYLLA_CONFIG_BEFORE_STEPS",
+            type=dict_or_str,
+            help="Live-updatable Scylla options which the gradual performance test sets on every DB node (with UPDATE "
+            "system.config) before a step, by the step's number, counting from 1. Example: "
+            "{4: {'reader_concurrency_semaphore_cpu_concurrency': 64}}",
+        ),
+        dict(
             name="new_version",
             env="SCT_NEW_VERSION",
             type=str,

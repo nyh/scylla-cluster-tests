@@ -663,9 +663,12 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         stop_periodic_s3_counters = self.start_periodic_s3_counters()
 
         sequential_steps = self.get_sequential_throttle_steps(workload)
-        for throttle_step_dict, num_threads, current_throttle_step in zip(
-            workload.throttle_steps, workload.num_threads, sequential_steps
+        config_before_steps = {int(k): v for k, v in (self.params.get("perf_scylla_config_before_steps") or {}).items()}
+        for step_number, (throttle_step_dict, num_threads, current_throttle_step) in enumerate(
+            zip(workload.throttle_steps, workload.num_threads, sequential_steps), start=1
         ):
+            if step_number in config_before_steps:
+                self.set_scylla_config(config_before_steps[step_number])
             self.prepare_schema(workload=workload)
 
             # Build step_params dict from throttle_step_dict and num_threads
@@ -809,6 +812,18 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             self.log.info(
                 "S3 counters %s %s %s", label, node.name, json.dumps({k: round(v) for k, v in sorted(totals.items())})
             )
+
+    def set_scylla_config(self, options):
+        """
+        Set live-updatable Scylla options on every DB node, by updating its node-local system.config table, and log
+        the value which each node reads back.
+        """
+        for node in self.db_cluster.nodes:
+            with self.db_cluster.cql_connection_patient_exclusive(node) as session:
+                for name, value in options.items():
+                    session.execute("UPDATE system.config SET value = %s WHERE name = %s", (str(value), name))
+                    row = session.execute("SELECT value FROM system.config WHERE name = %s", (name,)).one()
+                    self.log.info("Scylla option %s on %s: set %s, now %s", name, node.name, value, row.value if row else None)
 
     def page_cache_bytes(self, node):
         """
