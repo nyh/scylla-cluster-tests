@@ -1962,7 +1962,8 @@ class SCTConfiguration(dict):
             env="SCT_PERF_S3_COUNTERS_INTERVAL",
             type=int,
             help="If set, the gradual performance test logs the S3 client's and the caches' counters of every DB "
-            "node at the start and end of every phase, and every this many seconds during the steps",
+            "node at the start and end of every phase, and every this many seconds from the scan or warm-up before "
+            "the steps to the end of the steps",
         ),
         # RefreshTest
         dict(name="skip_download", env="SCT_SKIP_DOWNLOAD", type=boolean, help=""),

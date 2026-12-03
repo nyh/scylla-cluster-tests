@@ -637,6 +637,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         workload = self.update_num_threads_for_steps(workload=workload)
 
         self.log_s3_counters("before_warmup")
+        stop_periodic_s3_counters = self.start_periodic_s3_counters()
         if self.params.get("perf_scan_before_warmup"):
             self.scan_table_before_warmup(workload)
             self.log_s3_counters("after_scan")
@@ -660,7 +661,6 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             self.log_s3_counters("after_compaction")
 
         total_summary = {}
-        stop_periodic_s3_counters = self.start_periodic_s3_counters()
 
         sequential_steps = self.get_sequential_throttle_steps(workload)
         config_before_steps = {int(k): v for k, v in (self.params.get("perf_scylla_config_before_steps") or {}).items()}

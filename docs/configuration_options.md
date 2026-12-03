@@ -2769,7 +2769,7 @@ After the steps, the gradual performance test restarts the first DB node and log
 
 ## **perf_s3_counters_interval** / SCT_PERF_S3_COUNTERS_INTERVAL
 
-If set, the gradual performance test logs the S3 client's and the caches' counters of every DB node at the start and end of every phase, and every this many seconds during the steps
+If set, the gradual performance test logs the S3 client's and the caches' counters of every DB node at the start and end of every phase, and every this many seconds from the scan or warm-up before the steps to the end of the steps
 
 **default:** N/A
 
