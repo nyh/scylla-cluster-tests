@@ -22,6 +22,7 @@ from sdcm.utils.tablets.common import set_tablets_balancing
 from sdcm.sct_events import Severity
 from sdcm.sct_events.system import TestFrameworkEvent
 from sdcm.utils.decorators import latency_calculator_decorator
+from sdcm import wait
 from sdcm.utils.latency import calculate_latency, analyze_hdr_percentiles
 
 
@@ -381,6 +382,8 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         stress_num = 1  # TODO: fix it to support multiple stress cmds per loader node (useful for latte)
         num_loaders = len(self.loaders.nodes)
         self.run_fstrim_on_all_db_nodes()
+        if cluster_config := self.params.get("perf_cluster_config"):
+            self.set_cluster_config(cluster_config)
         if self.params.get("pre_create_keyspace"):
             self._pre_create_keyspace()
         # run a write workload as a preparation
@@ -824,6 +827,37 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                     session.execute("UPDATE system.config SET value = %s WHERE name = %s", (str(value), name))
                     row = session.execute("SELECT value FROM system.config WHERE name = %s", (name,)).one()
                     self.log.info("Scylla option %s on %s: set %s, now %s", name, node.name, value, row.value if row else None)
+
+    # Cluster config options of the object storage page cache which every node logs when it applies a new value:
+    # "The object storage page cache's <option> is <value>".
+    LOGGED_CLUSTER_CONFIG = ("object_storage_page_cache_size_in_mb", "object_storage_page_cache_max_remembered_hits")
+
+    def set_cluster_config(self, options):
+        """
+        Set Scylla cluster config options with ALTER CLUSTER, which applies them to every node and keeps them across
+        restarts. For the options in LOGGED_CLUSTER_CONFIG, wait until every DB node logs the new value, so that a
+        value which Scylla doesn't apply fails the test now rather than silently running with the default.
+        """
+        assignments = " AND ".join(f"{name} = {value}" for name, value in options.items())
+        with self.db_cluster.cql_connection_patient(self.db_cluster.nodes[0]) as session:
+            session.execute(f"ALTER CLUSTER WITH {assignments}")
+        self.log.info("Cluster config set: %s", assignments)
+        for name, value in options.items():
+            if name not in self.LOGGED_CLUSTER_CONFIG:
+                continue
+            line = f"The object storage page cache's {name} is {value}"
+            for node in self.db_cluster.nodes:
+                wait.wait_for(
+                    func=lambda node=node, line=line: node.remoter.run(
+                        f"sudo journalctl -u scylla-server --no-pager | grep -qF \"{line}\"",
+                        verbose=False,
+                        ignore_status=True,
+                    ).ok,
+                    step=10,
+                    timeout=300,
+                    text=f"Waiting for {node.name} to log '{line}'",
+                    throw_exc=True,
+                )
 
     def page_cache_bytes(self, node):
         """

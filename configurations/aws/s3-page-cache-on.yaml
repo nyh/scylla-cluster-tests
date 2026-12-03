@@ -3,10 +3,12 @@
 # test_config. The Scylla build must have the page cache: build it with the BYO parameters
 # (byo_scylla_repo git@github.com:nyh/scylla.git, byo_scylla_branch s3-2).
 #
-# The cache keeps pages of S3 sstables on the local NVMe disk, in the node-local table system_cache.pagecache,
-# up to object_storage_page_cache_size_in_mb per node. Here it is as large as the disk allows, so that it can hold the
-# whole dataset (this test doesn't exercise eviction): an i8g.2xlarge has one 1,875 GB (~1,746 GiB) NVMe disk, and the
-# cache takes ~1.5 times its size on disk, more during its compactions, so 800 GiB (~1,200 GiB on disk, up to
+# The cache keeps pages of S3 sstables on the local NVMe disk, in the node-local table system_cache.pagecache, up to
+# object_storage_page_cache_size_in_mb per node. That is a cluster config option (s3-2 5c1b0de966 or later), which the
+# test sets with ALTER CLUSTER before the load (perf_cluster_config); older s3-2 builds read it from scylla.yaml
+# instead, so they need this file as of SCT commit 0ffee44d0. Here it is as large as the disk allows, so that it can
+# hold the whole dataset (this test doesn't exercise eviction): an i8g.2xlarge has one 1,875 GB (~1,746 GiB) NVMe disk,
+# and the cache takes ~1.5 times its size on disk, more during its compactions, so 800 GiB (~1,200 GiB on disk, up to
 # ~1,600 GiB at peaks) leaves room for the commitlog and the system tables. Each node holds the whole dataset of the
 # test (RF=3 on 3 nodes), ~190-210 GB, so the cache never reaches this limit.
 # Clear the AMI of configurations/aws/s3-page-cache-test1.yaml, so that only a BYO build (SCT_AMI_ID_DB_SCYLLA) or the
@@ -18,7 +20,7 @@ ami_id_db_scylla: ''
 experimental_features:
   - object-storage-page-cache
 
-append_scylla_yaml:
+perf_cluster_config:
   object_storage_page_cache_size_in_mb: 819200
 
 # The keyspace of perf-regression-predefined-throughput-steps-s3.yaml, with 'disk_cache': 'pages' added, in a bucket

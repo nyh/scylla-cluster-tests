@@ -1958,6 +1958,14 @@ class SCTConfiguration(dict):
             "stop it, to serve CQL again, and to count the bytes of its object storage page cache",
         ),
         dict(
+            name="perf_cluster_config",
+            env="SCT_PERF_CLUSTER_CONFIG",
+            type=dict_or_str,
+            help="Scylla cluster config options which the gradual performance test sets with ALTER CLUSTER before "
+            "it loads the data, e.g. {'object_storage_page_cache_size_in_mb': 140800}. For the object storage page "
+            "cache's size and max remembered hits, it waits until every DB node logs the new value",
+        ),
+        dict(
             name="perf_s3_counters_interval",
             env="SCT_PERF_S3_COUNTERS_INTERVAL",
             type=int,

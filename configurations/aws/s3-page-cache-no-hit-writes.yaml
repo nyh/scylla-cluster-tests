@@ -7,5 +7,5 @@
 # almost none - so comparing this run with one without this file shows the cost of the hit writes.
 # The remembered pages take memory: ~30-40 bytes each plus B-tree overhead, ~250-300 MB per shard here, which the
 # Scylla build must hold in a B-tree rather than in a hash table (s3-2 after f82e305622).
-append_scylla_yaml:
+perf_cluster_config:
   object_storage_page_cache_max_remembered_hits: 100000000
