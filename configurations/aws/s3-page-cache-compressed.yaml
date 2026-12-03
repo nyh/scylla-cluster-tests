@@ -1,0 +1,11 @@
+# Creates the test table compressed, with LZ4 in 4 KiB chunks: add it after configurations/aws/s3-page-cache-on.yaml
+# in test_config. cassandra-stress creates its table with "WITH compression = {}", which disables compression, unless
+# given -schema compression=..., which can't set the chunk length; it uses an existing table (CREATE TABLE IF NOT
+# EXISTS), so this creates the same table first, compressed.
+#
+# The object storage page cache splits a compressed "mt" Data component into its compressed chunks, but a compressed
+# "mu" one (and any uncompressed one) into fixed 4 KiB pages, so this is needed to compare the two formats in the
+# cache. pre_create_keyspace is a list, which replaces the earlier one, so it repeats s3-page-cache-on.yaml's keyspace.
+pre_create_keyspace:
+  - "CREATE KEYSPACE IF NOT EXISTS keyspace1 WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '3'} AND storage = {'type': 'S3', 'bucket': '$s3_test_bucket', 'endpoint': 's3.us-east-1.amazonaws.com', 'disk_cache': 'pages'};"
+  - "CREATE TABLE IF NOT EXISTS keyspace1.standard1 (key blob PRIMARY KEY, \"C0\" blob) WITH compression = {'sstable_compression': 'LZ4Compressor', 'chunk_length_in_kb': 4};"
