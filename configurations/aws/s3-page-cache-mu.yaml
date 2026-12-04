@@ -2,7 +2,8 @@
 # after configurations/aws/s3-page-cache-on.yaml in test_config. Needs Scylla with "mu" (s3-2 7ae73b2c7d or later).
 #
 # A compressed "mu" sstable keeps only a sample of its chunk offsets in memory (CompressionInfo.db), so it should
-# need less memory than "mt". The object storage page cache caches its compressed Data in 4 KiB pages at file
-# offsets, rather than one page per compressed chunk, so a chunk which crosses a page boundary costs two pages.
+# need less memory than "mt". Before s3-2 4f3b8ef281, the object storage page cache cached its compressed Data in
+# 4 KiB pages at file offsets, rather than one page per compressed chunk as for "mt", so a chunk which crossed a page
+# boundary cost two pages; since then it caches both formats by chunk.
 append_scylla_yaml:
   sstable_format: mu
