@@ -835,13 +835,17 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
     def set_cluster_config(self, options):
         """
         Set Scylla cluster config options with ALTER CLUSTER, which applies them to every node and keeps them across
-        restarts. For the options in LOGGED_CLUSTER_CONFIG, wait until every DB node logs the new value, so that a
-        value which Scylla doesn't apply fails the test now rather than silently running with the default.
+        restarts. ALTER CLUSTER sets one option per statement. For the options in LOGGED_CLUSTER_CONFIG, wait until
+        every DB node logs the new value, so that a value which Scylla doesn't apply fails the test now rather than
+        silently running with the default.
         """
-        assignments = " AND ".join(f"{name} = {value}" for name, value in options.items())
         with self.db_cluster.cql_connection_patient(self.db_cluster.nodes[0]) as session:
-            session.execute(f"ALTER CLUSTER WITH {assignments}")
-        self.log.info("Cluster config set: %s", assignments)
+            for name, value in options.items():
+                # A YAML true is Python's True: send it as true, as the cluster config documentation does.
+                if isinstance(value, bool):
+                    value = str(value).lower()
+                session.execute(f"ALTER CLUSTER WITH {name} = {value}")
+                self.log.info("Cluster config set: %s = %s", name, value)
         for name, value in options.items():
             if name not in self.LOGGED_CLUSTER_CONFIG:
                 continue
