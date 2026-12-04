@@ -1,0 +1,31 @@
+# A cheaper run of test_mixed_gradual_increase_load with a cache smaller than the data: add it last in test_config,
+# after configurations/aws/s3-page-cache-mixed.yaml (and s3-page-cache-populate-on-flush.yaml if wanted).
+#
+# Half the dataset (95M rows instead of 190M, ~98 GB per node), with the same shape of key distribution (the gaussian's
+# mean and standard deviation halved too), a cache of ~75% of it, half the warm-up, and two 15-minute steps at 10k and
+# 20k reads/s (plus as many writes) instead of five 30-minute steps. With a cache smaller than the data, most of a
+# run's S3 cost is the warm-up's misses (~$31 of M1's ~$57); this halves it, and the steps cost a few dollars more.
+#
+# The dataset of perf-regression-predefined-throughput-steps-object-storage.yaml, halved:
+prepare_write_cmd: [
+    "cassandra-stress write  cl=ALL n=47500000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=3)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=75000/s -col 'size=FIXED(1024) n=FIXED(1)'  -pop seq=1..47500000",
+    "cassandra-stress write  cl=ALL n=47500000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=3)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=75000/s -col 'size=FIXED(1024) n=FIXED(1)'  -pop seq=47500001..95000000",
+]
+
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=30000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,10000000)'",
+  "cassandra-stress read no-warmup cl=ALL n=30000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,10000000)'",
+]
+
+stress_cmd_m: [
+  "cassandra-stress mixed no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,10000000)'",
+  "cassandra-stress mixed no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,10000000)'",
+]
+
+perf_gradual_threads: {"mixed": [1300, 2500]}
+perf_gradual_throttle_steps: {"mixed": ['20000', '40000']}
+perf_gradual_step_duration: {"mixed": '15m'}
+
+# ~75% of the ~98 GB which each node holds, as s3-page-cache-small.yaml's 140800 is of the full dataset.
+perf_cluster_config:
+  object_storage_page_cache_size_in_mb: 70400
