@@ -1,0 +1,37 @@
+# A mixed workload for test_mixed_gradual_increase_load (pass sub_tests=["test_mixed_gradual_increase_load"]): add it
+# after configurations/aws/s3-page-cache-on.yaml in test_config. The read test only reads after the load, so its
+# sstables never change during the steps; here half of the requests overwrite rows, so memtable flushes and
+# compactions keep replacing sstables while the object storage page cache serves reads. This exercises the cache's
+# compaction-resistant caching (compaction copies the cached pages of its inputs to its outputs), and, with
+# configurations/aws/s3-page-cache-populate-on-flush.yaml, its caching of flushed sstables.
+#
+# cassandra-stress mixed has one write for each read by default (ratio(write=1,read=1)). The writes use the same
+# gaussian key distribution as the reads, so they overwrite the rows which are read most. Each step has twice the
+# rate of the read test's step of the same number, so that it reads at the same rate (and the same thread count
+# suffices: the writes are local, ~1 ms, while a read that misses the cache takes ~30 ms).
+stress_cmd_m: [
+  "cassandra-stress mixed no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+  "cassandra-stress mixed no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+]
+
+perf_gradual_threads: {"mixed": [900, 1300, 1900, 2500, 900]}
+perf_gradual_throttle_steps: {"mixed": ['10000', '20000', '30000', '40000', 'unthrottled']}
+perf_gradual_step_duration: {"mixed": '30m'}
+
+# The defaults for "mixed" (defaults/test_default.yaml) are the local-disk limits, P99 <= 10 ms for reads too; reads
+# that miss the cache go to S3, so there are no read limits, as in latency-decorator-error-thresholds-steps-s3.yaml.
+latency_decorator_error_thresholds:
+  mixed:
+    default:
+      P90 write:
+        fixed_limit: null
+      P90 read:
+        fixed_limit: null
+      P99 write:
+        fixed_limit: 10
+      P99 read:
+        fixed_limit: null
+    # The steps use different thread counts, so each is named "<rate>_<threads>_threads".
+    unthrottled_900_threads:
+      P99 write:
+        fixed_limit: null

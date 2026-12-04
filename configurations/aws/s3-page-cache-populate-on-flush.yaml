@@ -1,0 +1,9 @@
+# Turns on the object storage page cache's caching on flush: add it after configurations/aws/s3-page-cache-on.yaml in
+# test_config. Needs Scylla s3-2 5c1b0de966 or later, where it is the cluster config option
+# object_storage_page_cache_populate_on_flush (false by default), set with ALTER CLUSTER before the load.
+#
+# A memtable flush then also writes the pages of the sstable it writes to the cache, so reads of recently written
+# rows hit the cache instead of the object store - at the price of several times more writes to the local disk.
+# This applies to the load too, which takes longer for it (run H).
+perf_cluster_config:
+  object_storage_page_cache_populate_on_flush: true
