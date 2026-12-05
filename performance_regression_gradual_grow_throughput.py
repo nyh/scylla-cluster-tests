@@ -838,12 +838,19 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
     # cache's counters, the row cache's hits and misses, the writes, the memory allocated and the memory outside
     # LSA, and the CPU time of each scheduling group. Only these labels are kept (the counters are summed over all
     # the others, e.g. over shards): the scheduling groups of the S3 client and of the CPU time, the page cache's
-    # kinds of reads, and the cache sizes of its estimated misses.
+    # kinds of reads, and the cache sizes of its estimated misses. The object storage clients' connection counters
+    # (S3_COUNTERS_PER_SHARD) also keep their shard, to show whether a shard's requests waited for a connection.
     S3_COUNTERS_REGEX = (
         r"^scylla_(s3_total_\w+|object_storage_total_\w+|object_storage_page_cache_\w+|cache_(row|partition)_(hits|misses)"
+        r"|(s3|object_storage)_(nr_connections|nr_active_connections|integrated_request_queue_length"
+        r"|downloads_starving_on_max_concurrency)"
         r"|database_total_writes|memory_allocated_memory|lsa_non_lsa_used_space_bytes|scheduler_runtime_ms)[{ ]"
     )
     S3_COUNTERS_KEPT_LABELS = ("class", "reads", "reason", "operation", "group", "size")
+    S3_COUNTERS_PER_SHARD = re.compile(
+        r"^scylla_(s3|object_storage)_(nr_connections|nr_active_connections|integrated_request_queue_length"
+        r"|downloads_starving_on_max_concurrency)$"
+    )
 
     def log_s3_counters(self, label):
         """
@@ -874,6 +881,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                     f"{key}={val}"
                     for key, val in re.findall(r'(\w+)="([^"]*)"', labels or "")
                     if key in self.S3_COUNTERS_KEPT_LABELS
+                    or (key == "shard" and self.S3_COUNTERS_PER_SHARD.match(name))
                 ]
                 totals[name + (f"{{{','.join(kept)}}}" if kept else "")] += float(value)
             self.log.info(
