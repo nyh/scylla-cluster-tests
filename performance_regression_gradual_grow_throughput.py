@@ -667,6 +667,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
 
         sequential_steps = self.get_sequential_throttle_steps(workload)
         config_before_steps = {int(k): v for k, v in (self.params.get("perf_scylla_config_before_steps") or {}).items()}
+        scans_during_steps = {int(k): v for k, v in (self.params.get("perf_scans_during_steps") or {}).items()}
         for step_number, (throttle_step_dict, num_threads, current_throttle_step) in enumerate(
             zip(workload.throttle_steps, workload.num_threads, sequential_steps), start=1
         ):
@@ -698,11 +699,14 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                 )
             )(self.run_step)
             self.log_s3_counters(f"step_start:{current_throttle_step}")
+            scans_thread = self.start_scans_during_step(workload, scans_during_steps.get(step_number, []))
             results, _ = run_step(
                 stress_cmds=workload.cs_cmd_tmpl,
                 step_params=step_params,
                 step_duration=workload.step_duration,
             )
+            if scans_thread:
+                scans_thread.join()
             self.log_s3_counters(f"step_end:{current_throttle_step}")
             self.log.debug("All c-s commands results collected and saved in Argus")
 
@@ -950,6 +954,46 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                 self.log.info("Scan done in %d s: %s rows", time.time() - start, rows.one()[0])
         except Exception as exc:  # noqa: BLE001
             self.log.error("Scan failed after %d s: %s", time.time() - start, exc)
+
+    def start_scans_during_step(self, workload: Workload, scans):
+        """
+        Start a thread which runs the given full scans of the test table while a step runs, each at its time,
+        and return it, or None if there are none. Each scan is a dict: "at", the minutes from the step's start;
+        and "bypass_cache", whether the scan uses BYPASS CACHE. A scan is a SELECT count(*) at CL=ALL, so that
+        it reads every row on every replica, through the caches unless it uses BYPASS CACHE. Each scan starts
+        only when the one before it ended, and logs the S3 counters before and after it, so that its effect on
+        the step's reads can be told from the counters which perf_s3_counters_interval logs.
+        """
+        if not scans:
+            return None
+        start = time.time()
+
+        def run_scans():
+            for number, scan in enumerate(scans, start=1):
+                delay = start + 60 * float(scan["at"]) - time.time()
+                if delay > 0:
+                    time.sleep(delay)
+                bypass = " BYPASS CACHE" if scan.get("bypass_cache") else ""
+                query = (
+                    f"SELECT count(*) FROM {workload.test_keyspace}.{workload.test_table}{bypass} USING TIMEOUT 7200s"
+                )
+                label = f"scan{number}{'_bypass' if bypass else ''}"
+                self.log_s3_counters(f"{label}_start")
+                self.log.info("Scan %s during the step, %d s after its start: %s", label, time.time() - start, query)
+                scan_start = time.time()
+                try:
+                    with self.db_cluster.cql_connection_patient(self.db_cluster.nodes[0]) as session:
+                        rows = session.execute(
+                            SimpleStatement(query, consistency_level=ConsistencyLevel.ALL), timeout=7300
+                        )
+                        self.log.info("Scan %s done in %d s: %s rows", label, time.time() - scan_start, rows.one()[0])
+                except Exception as exc:  # noqa: BLE001
+                    self.log.error("Scan %s failed after %d s: %s", label, time.time() - scan_start, exc)
+                self.log_s3_counters(f"{label}_end")
+
+        thread = threading.Thread(target=run_scans, name="scans-during-step", daemon=True)
+        thread.start()
+        return thread
 
     def compact_tables_before_steps(self, tables):
         """

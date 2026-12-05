@@ -1935,6 +1935,15 @@ class SCTConfiguration(dict):
             "every replica (SELECT count(*) at CL=ALL), e.g. to fill the object storage page cache",
         ),
         dict(
+            name="perf_scans_during_steps",
+            env="SCT_PERF_SCANS_DURING_STEPS",
+            type=dict_or_str,
+            help="Full scans of the test table (SELECT count(*) at CL=ALL) which the gradual performance test runs "
+            "while a step runs, by the step's number, counting from 1: a list of scans, each with \"at\", the minutes "
+            "from the step's start, and \"bypass_cache\", whether it uses BYPASS CACHE. Example: "
+            "{1: [{'at': 5, 'bypass_cache': True}, {'at': 15, 'bypass_cache': False}]}",
+        ),
+        dict(
             name="s3_test_bucket_per_run",
             env="SCT_S3_TEST_BUCKET_PER_RUN",
             type=boolean,

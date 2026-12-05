@@ -2731,6 +2731,15 @@ Disable the tablet load balancer after the data preparation and before the first
 **type:** boolean
 
 
+## **perf_scans_during_steps** / SCT_PERF_SCANS_DURING_STEPS
+
+Full scans of the test table (SELECT count(*) at CL=ALL) which the gradual performance test runs while a step runs, by the step's number, counting from 1: a list of scans, each with "at", the minutes from the step's start, and "bypass_cache", whether it uses BYPASS CACHE. Example: {1: [{'at': 5, 'bypass_cache': True}, {'at': 15, 'bypass_cache': False}]}
+
+**default:** N/A
+
+**type:** dict_or_str
+
+
 ## **perf_scan_before_warmup** / SCT_PERF_SCAN_BEFORE_WARMUP
 
 Before the cache warm-up of the gradual performance test, read every row of the test table on every replica (SELECT count(*) at CL=ALL), e.g. to fill the object storage page cache
