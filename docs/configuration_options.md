@@ -2740,6 +2740,33 @@ Full scans of the test table (SELECT count(*) at CL=ALL) which the gradual perfo
 **type:** dict_or_str
 
 
+## **perf_restart_node_before_scan** / SCT_PERF_RESTART_NODE_BEFORE_SCAN
+
+Before the scan of perf_scan_before_warmup (and before the warm-up), the gradual performance test restarts the first DB node, whose object storage page cache is still empty, and logs the times to stop it, and to serve CQL again: a baseline for perf_restart_node_after_steps
+
+**default:** N/A
+
+**type:** boolean
+
+
+## **perf_kill_node_after_steps** / SCT_PERF_KILL_NODE_AFTER_STEPS
+
+After the steps (and after the restart of perf_restart_node_after_steps), the gradual performance test kills Scylla on the first DB node with SIGKILL, lets systemd start it again, and logs the times to serve CQL again, and to count the bytes of its object storage page cache and find the pages which the crash left without their rows
+
+**default:** N/A
+
+**type:** boolean
+
+
+## **perf_add_node_during_steps** / SCT_PERF_ADD_NODE_DURING_STEPS
+
+Add a DB node while a step of the gradual performance test runs, by the step's number, counting from 1: a dict with "at", the minutes from the step's start. Once the node joined, the tablet load balancer is enabled, so that it moves tablets to the new node. Example: {1: {'at': 5}}
+
+**default:** N/A
+
+**type:** dict_or_str
+
+
 ## **perf_scan_before_warmup** / SCT_PERF_SCAN_BEFORE_WARMUP
 
 Before the cache warm-up of the gradual performance test, read every row of the test table on every replica (SELECT count(*) at CL=ALL), e.g. to fill the object storage page cache

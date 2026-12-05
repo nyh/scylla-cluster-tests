@@ -1967,6 +1967,31 @@ class SCTConfiguration(dict):
             "stop it, to serve CQL again, and to count the bytes of its object storage page cache",
         ),
         dict(
+            name="perf_restart_node_before_scan",
+            env="SCT_PERF_RESTART_NODE_BEFORE_SCAN",
+            type=boolean,
+            help="Before the scan of perf_scan_before_warmup (and before the warm-up), the gradual performance test "
+            "restarts the first DB node, whose object storage page cache is still empty, and logs the times to stop "
+            "it, and to serve CQL again: a baseline for perf_restart_node_after_steps",
+        ),
+        dict(
+            name="perf_kill_node_after_steps",
+            env="SCT_PERF_KILL_NODE_AFTER_STEPS",
+            type=boolean,
+            help="After the steps (and after the restart of perf_restart_node_after_steps), the gradual performance "
+            "test kills Scylla on the first DB node with SIGKILL, lets systemd start it again, and logs the times to "
+            "serve CQL again, and to count the bytes of its object storage page cache and find the pages which the "
+            "crash left without their rows",
+        ),
+        dict(
+            name="perf_add_node_during_steps",
+            env="SCT_PERF_ADD_NODE_DURING_STEPS",
+            type=dict_or_str,
+            help="Add a DB node while a step of the gradual performance test runs, by the step's number, counting "
+            "from 1: a dict with \"at\", the minutes from the step's start. Once the node joined, the tablet load "
+            "balancer is enabled, so that it moves tablets to the new node. Example: {1: {'at': 5}}",
+        ),
+        dict(
             name="perf_cluster_config",
             env="SCT_PERF_CLUSTER_CONFIG",
             type=dict_or_str,

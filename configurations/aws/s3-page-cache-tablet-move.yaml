@@ -1,0 +1,37 @@
+# How do the reads of tablets which move to a new node - whose object storage page cache starts empty - fare, and how
+# long do they take to recover? Add it last in test_config, after configurations/aws/s3-page-cache-on.yaml, and run
+# test_read_gradual_increase_load.
+#
+# Small and cheap: three DB nodes (RF=3) with ~42 GB of data each, all of it cached (the scan of
+# s3-page-cache-on.yaml fills the cache), and point reads at a fixed rate, spread uniformly over the first 8M keys
+# (~8.4 GB). Five minutes into the one step, a fourth node is added, and the tablet load balancer moves about 3/4 of
+# the tablets' replicas to it: its metrics are those of the moved tablets. 45 minutes into the step, a scan of the
+# whole table at CL=ALL refills the new node's cache, to show whether a scan is a cheap way to warm a new node.
+#
+# Scylla gets only 5 GiB of memory (on 4 shards: Scylla needs at least 1 GiB per shard), so that the row cache holds
+# only a small part of the hot keys, and the reads reach the page cache.
+n_loaders: 1
+# The capacity reservation must include the added node.
+cluster_target_size: 4
+
+append_scylla_args: '--smp 4 --memory 5G --blocked-reactor-notify-ms 5 --abort-on-lsa-bad-alloc 1 --abort-on-seastar-bad-alloc --abort-on-internal-error 1 --abort-on-ebadf 1 --logger-log-level s3=debug'
+
+prepare_write_cmd: [
+  "cassandra-stress write cl=ALL n=40000000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=3)' -mode connectionsPerHost=8 cql3 native -rate threads=200 throttle=75000/s -col 'size=FIXED(1024) n=FIXED(1)' -pop seq=1..40000000",
+]
+
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=2000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=uniform(1..8000000)'",
+]
+
+stress_cmd_r: [
+  "cassandra-stress read no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=uniform(1..8000000)'",
+]
+
+perf_gradual_threads: {"read": [1000]}
+perf_gradual_throttle_steps: {"read": ['10000']}
+perf_gradual_step_duration: {"read": '60m'}
+
+perf_add_node_during_steps: {1: {'at': 5}}
+perf_scans_during_steps: {1: [{'at': 45, 'bypass_cache': false}]}
+perf_s3_counters_interval: 60

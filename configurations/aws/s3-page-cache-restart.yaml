@@ -1,0 +1,22 @@
+# How much does the object storage page cache add to a node's restart? Add it last in test_config, after
+# configurations/aws/s3-page-cache-on.yaml, and run test_read_gradual_increase_load.
+#
+# The first DB node is restarted three times, with the same data and sstables: after the load, while its cache is
+# still empty (the baseline); after the steps, with the whole dataset (~200 GB) cached, cleanly; and then killed with
+# SIGKILL, so that the cache also looks for the pages which a crash left without their rows. Each logs the times to
+# stop, to serve CQL again, and until the cache counted its bytes (and, after the kill, found such pages).
+#
+# Only the restarts are measured, so the warm-up and the step are short: the scan of s3-page-cache-on.yaml fills the
+# cache, the warm-up caches the index pages which the scan doesn't read, and the step reads for a few minutes.
+perf_restart_node_before_scan: true
+perf_restart_node_after_steps: true
+perf_kill_node_after_steps: true
+
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=2000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+  "cassandra-stress read no-warmup cl=ALL n=2000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+]
+
+perf_gradual_threads: {"read": [900]}
+perf_gradual_throttle_steps: {"read": ['5000']}
+perf_gradual_step_duration: {"read": '5m'}

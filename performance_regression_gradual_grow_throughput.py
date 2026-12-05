@@ -18,7 +18,7 @@ from performance_regression_test import PerformanceRegressionTest
 from sdcm.test_config import TestConfig
 from sdcm.utils.aws_region import AwsRegion
 from sdcm.utils.common import skip_optional_stage
-from sdcm.utils.tablets.common import set_tablets_balancing
+from sdcm.utils.tablets.common import set_tablets_balancing, wait_no_tablets_migration_running
 from sdcm.sct_events import Severity
 from sdcm.sct_events.system import TestFrameworkEvent
 from sdcm.utils.decorators import latency_calculator_decorator
@@ -641,6 +641,8 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
 
         self.log_s3_counters("before_warmup")
         stop_periodic_s3_counters = self.start_periodic_s3_counters()
+        if self.params.get("perf_restart_node_before_scan"):
+            self.measure_restart_with_page_cache("before the scan")
         if self.params.get("perf_scan_before_warmup"):
             self.scan_table_before_warmup(workload)
             self.log_s3_counters("after_scan")
@@ -668,6 +670,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         sequential_steps = self.get_sequential_throttle_steps(workload)
         config_before_steps = {int(k): v for k, v in (self.params.get("perf_scylla_config_before_steps") or {}).items()}
         scans_during_steps = {int(k): v for k, v in (self.params.get("perf_scans_during_steps") or {}).items()}
+        add_node_during_steps = {int(k): v for k, v in (self.params.get("perf_add_node_during_steps") or {}).items()}
         for step_number, (throttle_step_dict, num_threads, current_throttle_step) in enumerate(
             zip(workload.throttle_steps, workload.num_threads, sequential_steps), start=1
         ):
@@ -700,6 +703,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             )(self.run_step)
             self.log_s3_counters(f"step_start:{current_throttle_step}")
             scans_thread = self.start_scans_during_step(workload, scans_during_steps.get(step_number, []))
+            add_node_thread = self.start_add_node_during_step(add_node_during_steps.get(step_number))
             results, _ = run_step(
                 stress_cmds=workload.cs_cmd_tmpl,
                 step_params=step_params,
@@ -707,6 +711,8 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             )
             if scans_thread:
                 scans_thread.join()
+            if add_node_thread:
+                add_node_thread.join()
             self.log_s3_counters(f"step_end:{current_throttle_step}")
             self.log.debug("All c-s commands results collected and saved in Argus")
 
@@ -738,7 +744,9 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         stop_periodic_s3_counters.set()
         self.save_total_summary_in_file(total_summary)
         if self.params.get("perf_restart_node_after_steps"):
-            self.measure_restart_with_page_cache()
+            self.measure_restart_with_page_cache("after the steps")
+        if self.params.get("perf_kill_node_after_steps"):
+            self.measure_restart_with_page_cache("after the steps, killed", kill=True)
 
     def save_total_summary_in_file(self, total_summary):
         total_summary_json = json.dumps(total_summary, indent=4, separators=(", ", ": "))
@@ -880,47 +888,91 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         values = [float(line.split()[-1]) for line in result.stdout.splitlines() if line.strip()]
         return sum(values) if values else None
 
-    def measure_restart_with_page_cache(self):
+    PAGE_CACHE_STARTUP_LOG_REGEX = (
+        r"Counted [0-9]+ bytes in [0-9]+ pages of the object storage page cache"
+        r"|No clean shutdown of the object storage page cache"
+        r"|of the object storage page cache without rows in pagecache_hits"
+    )
+
+    def page_cache_startup_log(self, node, since):
         """
-        Restart the first DB node and log how long it takes, with its object storage page cache full: the time
-        to stop Scylla, to start it until it serves CQL, and until the cache's background count of its bytes
-        ends. Until that count ends, the cache counts only the pages added since the start (and doesn't evict),
-        so the end shows as scylla_object_storage_page_cache_bytes returning to at least 90% of its value before
-        the restart. A failure is logged, and doesn't fail the test.
+        The lines which the object storage page cache's startup logged on the node since the given time: on each
+        shard, when it counted its bytes, and, if the node didn't shut down cleanly, that it looks for pages which
+        a crash left without their rows, and when it found them.
+        """
+        result = node.remoter.run(
+            f"sudo journalctl -u scylla-server --since @{int(since)} --no-pager -o cat "
+            f"| grep -E '{self.PAGE_CACHE_STARTUP_LOG_REGEX}'",
+            verbose=False,
+            ignore_status=True,
+        )
+        return result.stdout.splitlines()
+
+    def measure_restart_with_page_cache(self, label, kill=False):
+        """
+        Restart the first DB node and log how long it takes, with whatever its object storage page cache holds:
+        the time to stop Scylla, to start it until it serves CQL, and until the cache's background count of its
+        bytes ends. Until that count ends, the cache counts only the pages added since the start (and doesn't
+        evict), so the end shows as scylla_object_storage_page_cache_bytes returning to at least 90% of its value
+        before the restart; each shard also logs when it counted its bytes. With kill, Scylla is killed with
+        SIGKILL instead of stopped, and systemd starts it again: as the shutdown wasn't clean, the cache also
+        reads all of its pages, to find those which the crash left without their rows, which each shard logs when
+        it ends. A failure is logged, and doesn't fail the test.
         """
         node = self.db_cluster.nodes[0]
         try:
             before = self.page_cache_bytes(node)
-            self.log.info("Restart measurement: %s has %s page cache bytes before the restart", node.name, before)
+            self.log.info(
+                "Restart measurement (%s): %s has %s page cache bytes before the restart", label, node.name, before
+            )
             start = time.time()
-            node.stop_scylla_server(timeout=1200)
-            stopped = time.time()
-            node.start_scylla_server(verify_up=False, timeout=1200)
-            started = time.time()
-            node.wait_db_up(timeout=3600)
+            if kill:
+                node.remoter.sudo("pkill -9 -x scylla", ignore_status=True)
+                node.wait_db_down(check_interval=2)
+                stopped = time.time()
+                node.wait_db_up(timeout=3600)
+            else:
+                node.stop_scylla_server(timeout=1200)
+                stopped = time.time()
+                node.start_scylla_server(verify_up=False, timeout=1200)
+                node.wait_db_up(timeout=3600)
             cql_up = time.time()
             self.log.info(
-                "Restart measurement: %s stopped in %d s; started in %d s; serving CQL %d s after the start",
-                node.name, stopped - start, started - stopped, cql_up - stopped,
+                "Restart measurement (%s): %s stopped in %d s; serving CQL %d s after the start",
+                label, node.name, stopped - start, cql_up - stopped,
             )
-            if not before:
-                return
             deadline = time.time() + 3600
             count = None
+            counted = False
             while time.time() < deadline:
-                count = self.page_cache_bytes(node)
-                if count is not None and count >= 0.9 * before:
-                    self.log.info(
-                        "Restart measurement: %s counted its page cache (%d bytes) %d s after the start, "
-                        "%d s after serving CQL",
-                        node.name, count, time.time() - stopped, time.time() - cql_up,
-                    )
-                    return
+                if not counted:
+                    count = self.page_cache_bytes(node)
+                    if count is not None and (not before or count >= 0.9 * before):
+                        counted = True
+                        self.log.info(
+                            "Restart measurement (%s): %s counted its page cache (%d bytes) %d s after the start, "
+                            "%d s after serving CQL",
+                            label, node.name, count, time.time() - stopped, time.time() - cql_up,
+                        )
+                lines = self.page_cache_startup_log(node, stopped)
+                crashed = sum("No clean shutdown" in line for line in lines)
+                found = sum("without rows in pagecache_hits" in line for line in lines)
+                if counted and found >= crashed:
+                    break
                 time.sleep(5)
-            self.log.warning("Restart measurement: %s's page cache bytes %s didn't return to 90%% of %s in an hour",
-                             node.name, count, before)
+            else:
+                self.log.warning(
+                    "Restart measurement (%s): %s's page cache startup didn't end in an hour (bytes %s, before %s)",
+                    label, node.name, count, before,
+                )
+            for line in self.page_cache_startup_log(node, stopped):
+                self.log.info("Restart measurement (%s): %s logged: %s", label, node.name, line)
+            self.log.info(
+                "Restart measurement (%s): %s's page cache startup ended %d s after the start",
+                label, node.name, time.time() - stopped,
+            )
         except Exception as exc:  # noqa: BLE001
-            self.log.error("Restart measurement failed: %s", exc)
+            self.log.error("Restart measurement (%s) failed: %s", label, exc)
 
     def start_periodic_s3_counters(self):
         """
@@ -992,6 +1044,40 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                 self.log_s3_counters(f"{label}_end")
 
         thread = threading.Thread(target=run_scans, name="scans-during-step", daemon=True)
+        thread.start()
+        return thread
+
+    def start_add_node_during_step(self, add_node):
+        """
+        If add_node is given, start a thread which adds a DB node to the cluster while a step runs, and return it.
+        add_node is a dict: "at", the minutes from the step's start. The tablet load balancer, which
+        perf_gradual_disable_tablets_balancing may have disabled, is enabled once the node joined, so that it
+        moves tablets to the new node - whose object storage page cache starts empty - and the thread logs when
+        the migrations end, and the S3 counters at each stage (they then include the new node).
+        """
+        if not add_node:
+            return None
+        start = time.time()
+
+        def run_add_node():
+            delay = start + 60 * float(add_node["at"]) - time.time()
+            if delay > 0:
+                time.sleep(delay)
+            try:
+                self.log.info("Adding a DB node during the step, %d s after its start", time.time() - start)
+                new_nodes = self.db_cluster.add_nodes(count=1, enable_auto_bootstrap=True)
+                self.monitors.reconfigure_scylla_monitoring()
+                self.db_cluster.wait_for_init(node_list=new_nodes)
+                self.log.info("Added %s, %d s after the step's start", new_nodes[0].name, time.time() - start)
+                self.log_s3_counters("node_added")
+                set_tablets_balancing(self.db_cluster.nodes[0], enabled=True)
+                wait_no_tablets_migration_running(self.db_cluster.nodes[0])
+                self.log.info("Tablet migrations ended %d s after the step's start", time.time() - start)
+                self.log_s3_counters("migrations_ended")
+            except Exception as exc:  # noqa: BLE001
+                self.log.error("Adding a DB node during the step failed: %s", exc)
+
+        thread = threading.Thread(target=run_add_node, name="add-node-during-step", daemon=True)
         thread.start()
         return thread
 
