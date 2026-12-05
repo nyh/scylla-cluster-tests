@@ -1947,9 +1947,9 @@ class SCTConfiguration(dict):
             name="s3_test_bucket_per_run",
             env="SCT_S3_TEST_BUCKET_PER_RUN",
             type=boolean,
-            help="The gradual performance test creates an S3 bucket for the run, tagged like its instances (so S3 "
-            "costs are billed to its billing_project), puts its name in pre_create_keyspace instead of "
-            "$s3_test_bucket, and deletes it at the end",
+            help="The gradual performance test creates an S3 bucket for the run (a GCS bucket on GCE), tagged like its "
+            "instances (so its costs are billed to its billing_project), puts its name in pre_create_keyspace instead "
+            "of $s3_test_bucket, and deletes it at the end",
         ),
         dict(
             name="perf_compact_tables_before_steps",

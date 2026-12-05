@@ -1,0 +1,16 @@
+# The scan test of configurations/aws/s3-page-cache-scan.yaml on GCE, with the keyspace in GCS: add it after that
+# file. The whole test_config, after the test case and its usual settings (see test-cases/performance/
+# perf-regression-predefined-throughput-steps-object-storage.yaml), is:
+#   configurations/object_storage_gcs.yaml, configurations/gce/perf-regression-predefined-throughput-steps-gcs.yaml,
+#   configurations/aws/s3-page-cache-on.yaml, configurations/aws/s3-page-cache-scan.yaml, and this file,
+# with the Jenkins parameters backend=gce and gce_image_db set to a GCE image of a Scylla build with the object
+# storage page cache. The settings of those AWS files which aren't AWS-specific apply here too.
+#
+# The keyspace of s3-page-cache-scan.yaml (RF=1, 'disk_cache': 'pages'), in GCS: the endpoint must match the name in
+# object_storage_gcs.yaml character for character. s3_test_bucket_per_run creates a GCS bucket for the run on GCE.
+pre_create_keyspace: [
+  "CREATE KEYSPACE IF NOT EXISTS keyspace1 WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '1'} AND storage = {'type': 'GS', 'bucket': '$s3_test_bucket', 'endpoint': 'https://storage.googleapis.com', 'disk_cache': 'pages'};",
+]
+
+# The default monitor instance (n2-highmem-8) is larger than one DB node needs; like the m6i.xlarge used on AWS.
+gce_instance_type_monitor: 'n2-standard-4'

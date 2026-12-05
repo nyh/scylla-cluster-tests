@@ -16,7 +16,9 @@ from cassandra.query import SimpleStatement
 
 from performance_regression_test import PerformanceRegressionTest
 from sdcm.test_config import TestConfig
+from sdcm.keystore import KeyStore
 from sdcm.utils.aws_region import AwsRegion
+from sdcm.utils.gce_region import GceRegion
 from sdcm.utils.common import skip_optional_stage
 from sdcm.utils.tablets.common import set_tablets_balancing, wait_no_tablets_migration_running
 from sdcm.sct_events import Severity
@@ -97,7 +99,10 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         self.CLUSTER_SIZE = self.params.get("n_db_nodes")
         self.REPLICATION_FACTOR = 3
         if self.params.get("s3_test_bucket_per_run"):
-            self.create_s3_test_bucket()
+            if self.params.get("cluster_backend") == "gce":
+                self.create_gcs_test_bucket()
+            else:
+                self.create_s3_test_bucket()
 
     def create_s3_test_bucket(self):
         """
@@ -174,6 +179,53 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             self.log.info("Deleted S3 bucket %s and its %d objects", name, deleted)
         except Exception as exc:  # noqa: BLE001
             self.log.error("Failed to delete S3 bucket %s (its objects expire in 14 days): %s", name, exc)
+
+    def create_gcs_test_bucket(self):
+        """
+        Create a GCS bucket for this run's object-storage keyspace, and put its name in pre_create_keyspace instead
+        of S3_TEST_BUCKET_PLACEHOLDER - like create_s3_test_bucket() does on AWS. The bucket is labeled like the
+        run's instances (with its billing_project), so that its costs can be told from the shared buckets'. It
+        allows the service accounts of the DB nodes to use its objects, deletes them after 14 days in case the
+        cleanup fails, and is emptied and deleted when the test ends.
+        """
+        region = self.params.get("gce_datacenter").split()[0]
+        gce = GceRegion(region)
+        name = f"sct-gcs-test-{self.test_config.test_id()}".lower()
+        # The labels of the run's instances (see set_tags_as_labels() in sdcm/cluster_gce.py).
+        invalid = re.compile(r"[^a-z0-9-_]")
+        labels = {
+            invalid.sub("_", k.lower())[:60]: invalid.sub("_", v.lower())[:60]
+            for k, v in TestConfig.common_tags(self.params).items()
+        }
+        bucket = gce.storage_client.bucket(name)
+        bucket.labels = labels
+        bucket.add_lifecycle_delete_rule(age=14)
+        bucket = gce.storage_client.create_bucket(bucket, location=region)
+        # Cleanups run after tearDown(), so after the DB nodes, which write to the bucket, are gone.
+        self.addCleanup(self.delete_gcs_test_bucket, bucket)
+        # The DB nodes access GCS with the service accounts of their instances.
+        members = {f"serviceAccount:{sa['email']}" for sa in KeyStore().get_gcp_service_accounts() if sa.get("email")}
+        if members:
+            policy = bucket.get_iam_policy(requested_policy_version=3)
+            policy.bindings.append({"role": "roles/storage.objectAdmin", "members": members})
+            bucket.set_iam_policy(policy)
+        self.params["pre_create_keyspace"] = [
+            cmd.replace(self.S3_TEST_BUCKET_PLACEHOLDER, name) for cmd in self.params.get("pre_create_keyspace") or []
+        ]
+        self.log.info("Created GCS bucket %s in %s with labels %s, for %s", name, region, labels, members)
+
+    def delete_gcs_test_bucket(self, bucket):
+        """Delete all the objects of the bucket which create_gcs_test_bucket() created, and the bucket."""
+        try:
+            deleted = 0
+            blobs = list(bucket.list_blobs())
+            for start in range(0, len(blobs), 100):
+                bucket.delete_blobs(blobs[start : start + 100])
+            deleted = len(blobs)
+            bucket.delete()
+            self.log.info("Deleted GCS bucket %s and its %d objects", bucket.name, deleted)
+        except Exception as exc:  # noqa: BLE001
+            self.log.error("Failed to delete GCS bucket %s (its objects expire in 14 days): %s", bucket.name, exc)
 
     def throttle_steps(self, workload_type):
         throttle_steps = self.params["perf_gradual_throttle_steps"]
@@ -788,7 +840,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
     # the others, e.g. over shards): the scheduling groups of the S3 client and of the CPU time, the page cache's
     # kinds of reads, and the cache sizes of its estimated misses.
     S3_COUNTERS_REGEX = (
-        r"^scylla_(s3_total_\w+|object_storage_page_cache_\w+|cache_(row|partition)_(hits|misses)"
+        r"^scylla_(s3_total_\w+|object_storage_total_\w+|object_storage_page_cache_\w+|cache_(row|partition)_(hits|misses)"
         r"|database_total_writes|memory_allocated_memory|lsa_non_lsa_used_space_bytes|scheduler_runtime_ms)[{ ]"
     )
     S3_COUNTERS_KEPT_LABELS = ("class", "reads", "reason", "operation", "group", "size")

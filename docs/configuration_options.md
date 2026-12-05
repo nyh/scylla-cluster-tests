@@ -2778,7 +2778,7 @@ Before the cache warm-up of the gradual performance test, read every row of the 
 
 ## **s3_test_bucket_per_run** / SCT_S3_TEST_BUCKET_PER_RUN
 
-The gradual performance test creates an S3 bucket for the run, tagged like its instances (so S3 costs are billed to its billing_project), puts its name in pre_create_keyspace instead of $s3_test_bucket, and deletes it at the end
+The gradual performance test creates an S3 bucket for the run (a GCS bucket on GCE), tagged like its instances (so its costs are billed to its billing_project), puts its name in pre_create_keyspace instead of $s3_test_bucket, and deletes it at the end
 
 **default:** N/A
 
