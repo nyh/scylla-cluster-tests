@@ -1008,7 +1008,8 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                         )
                 lines = self.page_cache_startup_log(node, stopped)
                 crashed = sum("No clean shutdown" in line for line in lines)
-                found = sum("without rows in pagecache_hits" in line for line in lines)
+                # The "No clean shutdown" line also mentions "pages without rows in pagecache_hits".
+                found = sum("Found" in line and "without rows in pagecache_hits" in line for line in lines)
                 if counted and found >= crashed:
                     break
                 time.sleep(5)
