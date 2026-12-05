@@ -8,13 +8,13 @@
 # the tablets' replicas to it: its metrics are those of the moved tablets. 45 minutes into the step, a scan of the
 # whole table at CL=ALL refills the new node's cache, to show whether a scan is a cheap way to warm a new node.
 #
-# Scylla gets only 5 GiB of memory (on 4 shards: Scylla needs at least 1 GiB per shard), so that the row cache holds
-# only a small part of the hot keys, and the reads reach the page cache.
+# The table's row cache is disabled (post_prepare_cql_cmds), so that every read reaches the page cache: the reads
+# which the row cache hits never reach it.
 n_loaders: 1
 # The capacity reservation must include the added node.
 cluster_target_size: 4
 
-append_scylla_args: '--smp 4 --memory 5G --blocked-reactor-notify-ms 5 --abort-on-lsa-bad-alloc 1 --abort-on-seastar-bad-alloc --abort-on-internal-error 1 --abort-on-ebadf 1 --logger-log-level s3=debug'
+post_prepare_cql_cmds: "ALTER TABLE keyspace1.standard1 WITH caching = {'enabled': 'false'}"
 
 prepare_write_cmd: [
   "cassandra-stress write cl=ALL n=40000000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=3)' -mode connectionsPerHost=8 cql3 native -rate threads=200 throttle=75000/s -col 'size=FIXED(1024) n=FIXED(1)' -pop seq=1..40000000",
