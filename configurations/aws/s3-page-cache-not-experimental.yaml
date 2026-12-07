@@ -1,0 +1,4 @@
+# For Scylla s3-2 7497102195 and later, where the object storage page cache is no longer an experimental feature
+# (the cluster feature OBJECT_STORAGE_PAGE_CACHE gates it): add after configurations/aws/s3-page-cache-on.yaml.
+# Such a version refuses to start with the unknown experimental feature 'object-storage-page-cache' in scylla.yaml.
+experimental_features: []
