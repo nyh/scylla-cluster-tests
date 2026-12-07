@@ -1,0 +1,13 @@
+# A short, cheap dry run of configurations/aws/s3-page-cache-write-pressure.yaml (add it last): do the unthrottled
+# overwrites fill the write memory at all on these nodes? No scan and a short warm-up, then two 8-minute steps with
+# 200 and 800 writer threads. Look at scylla_database_requests_blocked_memory and
+# scylla_memory_regular_unspooled_dirty_bytes during the steps.
+perf_scan_before_warmup: false
+
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=1000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+]
+
+perf_gradual_threads: {"mixed": [200, 800]}
+perf_gradual_throttle_steps: {"mixed": ['unthrottled', 'unthrottled']}
+perf_gradual_step_duration: {"mixed": '8m'}

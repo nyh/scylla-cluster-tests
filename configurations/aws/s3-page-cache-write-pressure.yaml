@@ -1,0 +1,49 @@
+# Reads while unthrottled overwrites fill the write memory: does the object storage page cache keep caching? Run
+# test_mixed_gradual_increase_load (sub_tests=["test_mixed_gradual_increase_load"]) with this config after
+# configurations/aws/s3-page-cache-on.yaml (and s3-page-cache-populate-on-flush.yaml for caching on flush).
+#
+# A quarter of the full dataset (47.5M rows of 1 KB, ~49 GB per node at RF=3) and a cache of ~75% of it. During the
+# step, one loader reads at a fixed 10k/s while the other overwrites the rows which the reads use most (the same
+# gaussian key distribution) with 8 KB rows, unthrottled, so that memtables fill the dirty memory and compactions keep
+# rewriting the cached data. Code that skips the cache's writes while the write memory is full stops caching what the
+# reads fetch and what compaction copies; code with the cache's own memory pool waits instead.
+#
+# The overwritten rows are 8 KB while c-s generates 1 KB values for the reads to compare with, so the reads skip
+# validation.
+prepare_write_cmd: [
+    "cassandra-stress write  cl=ALL n=23750000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=3)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=75000/s -col 'size=FIXED(1024) n=FIXED(1)'  -pop seq=1..23750000",
+    "cassandra-stress write  cl=ALL n=23750000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=3)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=75000/s -col 'size=FIXED(1024) n=FIXED(1)'  -pop seq=23750001..47500000",
+]
+
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=15000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+  "cassandra-stress read no-warmup cl=ALL n=15000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+]
+
+# With two loaders, run_step() gives each command its own loader. The reads' rate is fixed here; $threads sets the
+# writers' threads, and the steps are unthrottled (an empty $throttle).
+stress_cmd_m: [
+  "cassandra-stress read no-warmup cl=QUORUM duration=$duration -errors skip-read-validation -mode connectionsPerHost=8 cql3 native -rate 'threads=500 fixed=10000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+  "cassandra-stress write no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(8192) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+]
+
+perf_gradual_threads: {"mixed": [800]}
+perf_gradual_throttle_steps: {"mixed": ['unthrottled']}
+perf_gradual_step_duration: {"mixed": '40m'}
+
+# ~75% of the ~49 GB which each node holds.
+perf_cluster_config:
+  object_storage_page_cache_size_in_mb: 35200
+
+# The unthrottled writes' latency is what they measure, not a limit.
+latency_decorator_error_thresholds:
+  mixed:
+    default:
+      P90 write:
+        fixed_limit: null
+      P90 read:
+        fixed_limit: null
+      P99 write:
+        fixed_limit: null
+      P99 read:
+        fixed_limit: null
