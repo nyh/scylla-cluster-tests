@@ -1,0 +1,10 @@
+# The cache warm-up with 500 threads per loader instead of the first step's thread count (2500 in the read test): add
+# after the test case's config. The warm-up reads at CL=ALL, so each read waits for its slowest replica, and nearly all
+# in-flight reads end up queued on the slowest shard. A queued read which waits over 70% of its 5 s timeout is shed
+# (reader_concurrency_semaphore_preemptive_abort_factor=0.3), and at CL=ALL one shed read fails the operation, which
+# fails the test. With 2 x 2500 threads a shard which reads under ~1400 reads/s sheds; with 2 x 500, under ~290/s. Run
+# N4 failed on this (its worst shard read ~440/s at the start of the warm-up, when index pages still came from S3).
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=60000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=500' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+  "cassandra-stress read no-warmup cl=ALL n=60000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=500' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'",
+]
