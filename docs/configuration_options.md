@@ -2794,6 +2794,15 @@ Tables (keyspace.table) which the gradual performance test compacts with a major
 **type:** str_or_list (appendable)
 
 
+## **perf_wait_no_compactions_after_warmup_minutes** / SCT_PERF_WAIT_NO_COMPACTIONS_AFTER_WARMUP_MINUTES
+
+If set, the gradual performance test waits after the cache warm-up, before the steps, until no compaction runs on any table (system tables included), for at most this many minutes, then goes on and logs whether compactions were still running
+
+**default:** N/A
+
+**type:** int
+
+
 ## **perf_restart_node_after_steps** / SCT_PERF_RESTART_NODE_AFTER_STEPS
 
 After the steps, the gradual performance test restarts the first DB node and logs the times to stop it, to serve CQL again, and to count the bytes of its object storage page cache

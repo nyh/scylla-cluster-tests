@@ -1960,6 +1960,14 @@ class SCTConfiguration(dict):
             "storage page cache in one sstable run",
         ),
         dict(
+            name="perf_wait_no_compactions_after_warmup_minutes",
+            env="SCT_PERF_WAIT_NO_COMPACTIONS_AFTER_WARMUP_MINUTES",
+            type=int,
+            help="If set, the gradual performance test waits after the cache warm-up, before the steps, until no "
+            "compaction runs on any table (system tables included), for at most this many minutes, then goes on "
+            "and logs whether compactions were still running",
+        ),
+        dict(
             name="perf_restart_node_after_steps",
             env="SCT_PERF_RESTART_NODE_AFTER_STEPS",
             type=boolean,

@@ -713,6 +713,14 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             time.sleep(240)
             self.log_s3_counters("after_warmup")
 
+        if minutes := self.params.get("perf_wait_no_compactions_after_warmup_minutes"):
+            try:
+                self.wait_no_compactions_running(n=minutes, sleep_time=60)
+                self.log.info("No compactions running after the warm-up")
+            except Exception as exc:  # noqa: BLE001
+                self.log.warning("Compactions still running %d minutes after the warm-up: %s", minutes, exc)
+            self.log_s3_counters("after_compactions_settled")
+
         if tables := self.params.get("perf_compact_tables_before_steps"):
             self.compact_tables_before_steps(tables)
             self.log_s3_counters("after_compaction")

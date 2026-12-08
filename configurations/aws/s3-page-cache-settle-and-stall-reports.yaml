@@ -1,0 +1,10 @@
+# Run N6: N5 (whole dataset cached, read steps) with compaction luck taken out and the steps' reactor stalls reported.
+# Add it last in test_config.
+# * After the load, the test already waits until no compaction runs. This also waits after the warm-up, before the
+#   steps, until no compaction runs on any table (the cache's system_cache tables included), for at most an hour.
+# * Seastar reports stalls of 2 ms and longer with a backtrace, instead of 5 ms (the rest of append_scylla_args is
+#   the test case's, test-cases/performance/perf-regression-predefined-throughput-steps-object-storage.yaml).
+# In N4b and N5, the reactor stalled 5-7 times as often in the read steps as in N3, while the cache's tables kept
+# flushing and compacting.
+perf_wait_no_compactions_after_warmup_minutes: 60
+append_scylla_args: '--blocked-reactor-notify-ms 2 --abort-on-lsa-bad-alloc 1 --abort-on-seastar-bad-alloc --abort-on-internal-error 1 --abort-on-ebadf 1 --logger-log-level s3=debug'
