@@ -1,0 +1,26 @@
+# Run W2: the write-pressure test (add it last, after configurations/aws/s3-page-cache-write-pressure.yaml and, for
+# caching on flush, configurations/aws/s3-page-cache-populate-on-flush.yaml), with less load than its dry run with
+# caching on flush (W0F), which overloaded the CPU (95-100% on all shards) and shed reads: in its warm-up, at CL=ALL
+# with 800 threads per loader on a cold cache, and 2.5 minutes into its first step, with 200 writer threads - a read
+# which fails its 10 retries ends the run.
+#
+# * No scan, and a short warm-up, as in the dry run, but with 200 threads per loader.
+# * Two 15-minute steps with 100 and 200 unthrottled writer threads, while the other loader reads at a fixed 10k/s.
+# * The readers ignore errors ("-errors ignore"), as the admission control overload test does: if the CPU overloads
+#   and reads are shed, the run goes on, and the shed reads show in scylla_database_reads_shed_due_to_overload and in
+#   c-s's error count, rather than ending the step.
+perf_scan_before_warmup: false
+
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=1000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=200' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+  "cassandra-stress read no-warmup cl=ALL n=1000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=200' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+]
+
+stress_cmd_m: [
+  "cassandra-stress read no-warmup cl=QUORUM duration=$duration -errors ignore skip-read-validation -mode connectionsPerHost=8 cql3 native -rate 'threads=500 fixed=10000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+  "cassandra-stress write no-warmup cl=QUORUM duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(8192) n=FIXED(1)' -pop 'dist=gauss(1..47500000,23750000,5000000)'",
+]
+
+perf_gradual_threads: {"mixed": [100, 200]}
+perf_gradual_throttle_steps: {"mixed": ['unthrottled', 'unthrottled']}
+perf_gradual_step_duration: {"mixed": '15m'}
