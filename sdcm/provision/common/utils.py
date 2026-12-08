@@ -99,7 +99,6 @@ def configure_vector_target_script(host: str, port: int) -> str:
                 type: filter
                 condition: |
                     message = to_string(.message) ?? \\"\\"
-                    !contains(message, \\"] compaction - [Compact\\") &&
                     !contains(message, \\"] table - Done with off-strategy compaction\\") &&
                     !contains(message, \\"] table - Starting off-strategy compaction\\") &&
                     !contains(message, \\"] repair - Repair\\") &&
