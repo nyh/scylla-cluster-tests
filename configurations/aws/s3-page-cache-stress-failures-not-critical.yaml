@@ -1,0 +1,5 @@
+# For tests which overload Scylla on purpose (the write-pressure runs): a c-s operation which fails all its retries
+# ("Operation x10 on key(s) ...", a CRITICAL event by default) is an ERROR, so the test goes on and shows the failures
+# in its metrics instead of ending. Run W2 ended 11 minutes into its first step on 14 failed reads although its readers
+# had "-errors ignore": SCT matches the line whatever c-s does after it. This applies to the writers too.
+max_events_severities: ['CassandraStressLogEvent.OperationOnKey=ERROR']
