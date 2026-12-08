@@ -1,0 +1,11 @@
+# Run N7: N6 (s3-page-cache-settle-and-stall-reports.yaml) with compaction start/end messages in the nodes' logs, so
+# that the logs name every compaction during the steps. Use it instead of s3-page-cache-settle-and-stall-reports.yaml,
+# last in test_config.
+# * Scylla logs normal compaction start/end at debug level, hence compaction=debug (the vector log filter keeps these
+#   lines since this branch's "keep compaction log lines in the nodes' system.log").
+# * The rest is N6's: wait for compactions after the warm-up, report stalls from 2 ms (the remaining
+#   append_scylla_args are the test case's, test-cases/performance/perf-regression-predefined-throughput-steps-object-storage.yaml).
+# In N4b, N5 and N6, minutes of the read steps with compactions of system_cache.pagecache_hits had about twice the
+# read p99 of the other minutes; N7's logs show which compactions remain.
+perf_wait_no_compactions_after_warmup_minutes: 60
+append_scylla_args: '--blocked-reactor-notify-ms 2 --abort-on-lsa-bad-alloc 1 --abort-on-seastar-bad-alloc --abort-on-internal-error 1 --abort-on-ebadf 1 --logger-log-level s3=debug:compaction=debug'
