@@ -287,6 +287,25 @@ def install_vector_service():
                 fi
                 sleep $(backoff $n)
             done
+            # Since 2026-12-08, apt.vector.dev is signed with a key (3C9F4A9B1ACBAD72) that keys.datadoghq.com
+            # doesn't publish, so apt rejects the repository. Then install Vector's own release package, checked
+            # against the SHA-256 in vector-0.61.0-SHA256SUMS, and drop the repository, which would make every
+            # later "apt-get update" fail.
+            if ! dpkg-query --show vector ; then
+                rm -f /etc/apt/sources.list.d/vector.list
+                arch=$(dpkg --print-architecture)
+                case $arch in
+                    amd64) sum=1cf2bc77f865e05e539c177feb0eb5feee20ee2762ea379f101610c9625fc4b8 ;;
+                    arm64) sum=60cc8a938a2389ce7de4d2e7c0f025ff052eb18cfcfe47f69776570cfcab1456 ;;
+                    *) sum= ;;
+                esac
+                if [ -n "$sum" ]; then
+                    deb=/tmp/vector_0.61.0-1_$arch.deb
+                    curl -fsSL --retry 5 --retry-max-time 300 -o $deb https://github.com/vectordotdev/vector/releases/download/v0.61.0/vector_0.61.0-1_$arch.deb
+                    echo "$sum  $deb" | sha256sum -c -
+                    DEBIAN_FRONTEND=noninteractive apt-get install -o DPkg::Lock::Timeout=300 -y $deb
+                fi
+            fi
         else
             echo "Unsupported distro"
         fi
