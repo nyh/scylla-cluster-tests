@@ -1,0 +1,39 @@
+# A short, cheap test of the hang of reads and compactions of sstables on object storage with the page cache
+# ('disk_cache': 'pages'), when a reader streams more sstables at once than its scheduling group has S3 connections:
+# s3_page_cache_hang_test.S3PageCacheHangTest. Use after the files of the throughput-steps test (start-run.sh Q8, Q9),
+# which provide the S3 endpoint and the AWS setup; this file replaces their cluster and keyspace.
+#
+# A read of the Data of an sstable which misses the page cache streams it with one GET, which holds an S3 connection
+# of its scheduling group's pool until the whole response is read. A reader which merges several sstables reads a
+# buffer of each in turn, so once its open downloads hold all of the pool's connections, the next sstable's GET waits
+# forever for a connection, which only the reader itself could free. Each pool here has one connection, so a reader
+# of 2-3 sstables hangs at once; with the built-in caps (16 for compaction and maintenance_compaction) it takes more
+# than 16 uncached sstables, as in Petr Hala's longevity run. 'streams' caps the separate download pools of the fixed
+# Scylla; versions without them warn that it is not a built-in pool, and ignore it.
+
+n_db_nodes: 1
+n_loaders: 1
+n_monitor_nodes: 0
+instance_type_db: 'i8g.large'
+instance_type_loader: 'c7i.large'
+use_capacity_reservation: false
+use_placement_group: false
+test_duration: 120
+
+ami_id_db_scylla: ''
+# The page cache is not experimental since s3-2 7497102195.
+experimental_features: []
+
+append_scylla_yaml:
+  object_storage_connections:
+    compaction: 1
+    maintenance_compaction: 1
+    service_levels: 1
+    streams: 1
+
+# The keyspace is created by the test (with the S3 bucket of the run's own), with one tablet, so that each table's
+# sstables are on one shard.
+s3_test_bucket_per_run: true
+pre_create_keyspace: [
+  "CREATE KEYSPACE IF NOT EXISTS ks WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '1'} AND tablets = {'initial': 1} AND storage = {'type': 'S3', 'bucket': '$s3_test_bucket', 'endpoint': 's3.us-east-1.amazonaws.com', 'disk_cache': 'pages'};",
+]
