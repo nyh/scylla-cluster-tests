@@ -21,7 +21,7 @@ class S3PageCacheHangTest(PerformanceRegressionPredefinedStepsTest):
     COMPACTION_TIMEOUT = 300
 
     def s3_metrics(self, node, label):
-        out = node.remote.run(
+        out = node.remoter.run(
             "curl -s localhost:9180/metrics | grep -E "
             "'^scylla_s3_(nr_active_connections|total_read_requests|evicted_downloads)\\{' "
             "| grep -E 'maintenance_compaction|service_levels'",
@@ -51,7 +51,7 @@ class S3PageCacheHangTest(PerformanceRegressionPredefinedStepsTest):
                     ]
                     execute_concurrent_with_args(session, insert, rows, concurrency=20, raise_on_first_error=True)
                     node.run_nodetool("flush", args=f"ks {table}")
-            self.log.info("sstables:\n%s", node.remote.run("nodetool tablestats ks | grep -E 'Table:|SSTable count'").stdout)
+            self.log.info("sstables:\n%s", node.remoter.run("nodetool tablestats ks | grep -E 'Table:|SSTable count'").stdout)
             self.s3_metrics(node, "before the read")
 
             # A read of the partition in all 3 sstables (sl:default, in the service_levels pool).
@@ -77,6 +77,6 @@ class S3PageCacheHangTest(PerformanceRegressionPredefinedStepsTest):
             )
         except Exception as exc:  # noqa: BLE001
             self.log.info("RESULT compaction: not done after %.1f s (hang?): %r", time.time() - start, exc)
-        self.log.info("compactionstats:\n%s", node.remote.run("nodetool compactionstats", ignore_status=True).stdout)
-        self.log.info("sstables:\n%s", node.remote.run("nodetool tablestats ks | grep -E 'Table:|SSTable count'").stdout)
+        self.log.info("compactionstats:\n%s", node.remoter.run("nodetool compactionstats", ignore_status=True).stdout)
+        self.log.info("sstables:\n%s", node.remoter.run("nodetool tablestats ks | grep -E 'Table:|SSTable count'").stdout)
         self.s3_metrics(node, "after the compaction")
