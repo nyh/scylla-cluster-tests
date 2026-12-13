@@ -433,6 +433,11 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
     def _base_test_workflow(self, workload: Workload, test_name):
         stress_num = 1  # TODO: fix it to support multiple stress cmds per loader node (useful for latte)
         num_loaders = len(self.loaders.nodes)
+        if self.params.get("perf_background_stress_cmd"):
+            # The background stress command needs a loader of its own (one more in n_loaders): each
+            # cassandra-stress JVM pre-touches its heap (8 GB by default), and when two shared a 16 GB loader,
+            # both ended 4 s after they started. The step's rate is divided between the other loaders.
+            num_loaders -= 1
         self.run_fstrim_on_all_db_nodes()
         if cluster_config := self.params.get("perf_cluster_config"):
             self.set_cluster_config(cluster_config)

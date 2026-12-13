@@ -2742,7 +2742,7 @@ Full scans of the test table (SELECT count(*) at CL=ALL) which the gradual perfo
 
 ## **perf_background_stress_cmd** / SCT_PERF_BACKGROUND_STRESS_CMD
 
-A stress command which the gradual performance test runs on one loader during every step, besides the step's own commands, with $duration replaced by the step's duration. Its results are logged separately and are not part of the step's results (e.g., a steady writer during read steps, so that the tables keep compacting).
+A stress command which the gradual performance test runs during every step on a loader of its own (add one to n_loaders; the step's rate is divided between the others), besides the step's own commands, with $duration replaced by the step's duration. Its results are logged separately and are not part of the step's results (e.g., a steady writer during read steps, so that the tables keep compacting).
 
 **default:** N/A
 

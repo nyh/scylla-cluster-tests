@@ -1947,10 +1947,10 @@ class SCTConfiguration(dict):
             name="perf_background_stress_cmd",
             env="SCT_PERF_BACKGROUND_STRESS_CMD",
             type=str,
-            help="A stress command which the gradual performance test runs on one loader during every step, besides "
-            "the step's own commands, with $duration replaced by the step's duration. Its results are logged "
-            "separately and are not part of the step's results (e.g., a steady writer during read steps, so that the "
-            "tables keep compacting).",
+            help="A stress command which the gradual performance test runs during every step on a loader of its own "
+            "(add one to n_loaders; the step's rate is divided between the others), besides the step's own commands, "
+            "with $duration replaced by the step's duration. Its results are logged separately and are not part of "
+            "the step's results (e.g., a steady writer during read steps, so that the tables keep compacting).",
         ),
         dict(
             name="s3_test_bucket_per_run",

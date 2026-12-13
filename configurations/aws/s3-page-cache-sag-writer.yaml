@@ -8,4 +8,7 @@
 # and compacting, and its compactions copy and evict cached pages all the time. The writes are the prepared rows'
 # values again (same column generator), so the reads still validate. A failed write doesn't end the run: the
 # writer's results, errors included, are logged after each step ("background stress results").
+# The writer runs on a third loader of its own: in G15's first try (test1 #44), it shared a loader with a reader, and
+# both cassandra-stress JVMs (8 GB heaps, pre-touched, on a 16 GB c7i.2xlarge) ended 4 s after they started.
+n_loaders: 3
 perf_background_stress_cmd: "cassandra-stress write no-warmup cl=QUORUM duration=$duration -errors ignore -mode connectionsPerHost=8 cql3 native -rate 'threads=100 throttle=5000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..190000000,95000000,20000000)'"
