@@ -1944,6 +1944,15 @@ class SCTConfiguration(dict):
             "{1: [{'at': 5, 'bypass_cache': True}, {'at': 15, 'bypass_cache': False}]}",
         ),
         dict(
+            name="perf_background_stress_cmd",
+            env="SCT_PERF_BACKGROUND_STRESS_CMD",
+            type=str,
+            help="A stress command which the gradual performance test runs on one loader during every step, besides "
+            "the step's own commands, with $duration replaced by the step's duration. Its results are logged "
+            "separately and are not part of the step's results (e.g., a steady writer during read steps, so that the "
+            "tables keep compacting).",
+        ),
+        dict(
             name="s3_test_bucket_per_run",
             env="SCT_S3_TEST_BUCKET_PER_RUN",
             type=boolean,

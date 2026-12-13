@@ -764,11 +764,24 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             self.log_s3_counters(f"step_start:{current_throttle_step}")
             scans_thread = self.start_scans_during_step(workload, scans_during_steps.get(step_number, []))
             add_node_thread = self.start_add_node_during_step(add_node_during_steps.get(step_number))
+            background_stress = None
+            if background_cmd := self.params.get("perf_background_stress_cmd"):
+                background_cmd = background_cmd.replace("$duration", workload.step_duration)
+                self.log.info("Background stress command during step %s: %s", current_throttle_step, background_cmd)
+                background_stress = self.run_stress_thread(
+                    stress_cmd=background_cmd, round_robin=True, stats_aggregate_cmds=False
+                )
             results, _ = run_step(
                 stress_cmds=workload.cs_cmd_tmpl,
                 step_params=step_params,
                 step_duration=workload.step_duration,
             )
+            if background_stress:
+                self.log.info(
+                    "Step %s background stress results: %s",
+                    current_throttle_step,
+                    self.get_stress_results(queue=background_stress, store_results=False),
+                )
             if scans_thread:
                 scans_thread.join()
             if add_node_thread:
@@ -791,7 +804,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             if workload.wait_no_compactions:
                 if (wait_time := self.wait_no_compactions_running()[0]) < 180:
                     time.sleep(180 - wait_time)
-                self.log.info("All compactions are finished")
+                self.log.info("All compactions are finished, %d s after the step", wait_time)
 
                 # In the test_read performance test, we observed that even without any write operations, compactions were occurring.
                 # These compactions are a result of tablet splits and can happen several minutes after the wait_no_compactions function
