@@ -1,0 +1,13 @@
+# Runs H15/H12: the space_amplification_goal of system_cache.pagecache under a load with caching on flush, as in run
+# H, where the load wrote the NVMe at its limit and the cache table's compactions were most of its writes. Add after
+# s3-page-cache-populate-on-flush.yaml and s3-page-cache-settle-stalls-compaction-log.yaml (whose compaction=debug
+# names every compaction of the cache table in the nodes' logs); add s3-page-cache-sag-goal-1.2.yaml for goal 1.2.
+# * No scan and no warm-up, so that the read step finds the cache table as the load and the wait for its compactions
+#   left it: with caching on flush the load has already cached the whole table.
+# * One 30-minute read step at 20k reads/s, which measures what the layout costs reads (sstables and disk reads per
+#   lookup, CPU per read).
+perf_scan_before_warmup: false
+stress_cmd_cache_warmup: []
+perf_gradual_threads: {"read": [2500], "write": 500}
+perf_gradual_throttle_steps: {"read": ['20000'], "write": ['25000']}
+perf_gradual_step_duration: {"read": '30m', "write": '30m'}
