@@ -736,11 +736,16 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         config_before_steps = {int(k): v for k, v in (self.params.get("perf_scylla_config_before_steps") or {}).items()}
         scans_during_steps = {int(k): v for k, v in (self.params.get("perf_scans_during_steps") or {}).items()}
         add_node_during_steps = {int(k): v for k, v in (self.params.get("perf_add_node_during_steps") or {}).items()}
+        step_overrides = {int(k): v for k, v in (self.params.get("perf_step_overrides") or {}).items()}
         for step_number, (throttle_step_dict, num_threads, current_throttle_step) in enumerate(
             zip(workload.throttle_steps, workload.num_threads, sequential_steps), start=1
         ):
             if step_number in config_before_steps:
                 self.set_scylla_config(config_before_steps[step_number])
+            overrides = step_overrides.get(step_number, {})
+            stress_cmds = overrides.get("stress_cmds", workload.cs_cmd_tmpl)
+            step_duration = overrides.get("duration", workload.step_duration)
+            self.prepare_step(current_throttle_step, overrides)
             self.prepare_schema(workload=workload)
 
             # Build step_params dict from throttle_step_dict and num_threads
@@ -751,9 +756,7 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                 step_params["threads"] = num_threads
 
             # Generate throttle parameter from rate
-            step_params["throttle"] = self.current_throttle(
-                throttle_step_dict, num_loaders, stress_num, workload.cs_cmd_tmpl[0]
-            )
+            step_params["throttle"] = self.current_throttle(throttle_step_dict, num_loaders, stress_num, stress_cmds[0])
 
             self.log.info(
                 "Run cs command with rate: %s Kops; threads: %s; step name: %s",
@@ -771,15 +774,15 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
             add_node_thread = self.start_add_node_during_step(add_node_during_steps.get(step_number))
             background_stress = None
             if background_cmd := self.params.get("perf_background_stress_cmd"):
-                background_cmd = background_cmd.replace("$duration", workload.step_duration)
+                background_cmd = background_cmd.replace("$duration", step_duration)
                 self.log.info("Background stress command during step %s: %s", current_throttle_step, background_cmd)
                 background_stress = self.run_stress_thread(
                     stress_cmd=background_cmd, round_robin=True, stats_aggregate_cmds=False
                 )
             results, _ = run_step(
-                stress_cmds=workload.cs_cmd_tmpl,
+                stress_cmds=stress_cmds,
                 step_params=step_params,
-                step_duration=workload.step_duration,
+                step_duration=step_duration,
             )
             if background_stress:
                 self.log.info(
@@ -930,6 +933,9 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
     # "The object storage page cache's <option> is <value>".
     LOGGED_CLUSTER_CONFIG = ("object_storage_page_cache_size_in_mb", "object_storage_page_cache_max_remembered_hits")
 
+    # The size limit of each node's object storage page cache which set_cluster_config() set last, in bytes (None: none).
+    page_cache_limit = None
+
     def set_cluster_config(self, options):
         """
         Set Scylla cluster config options with ALTER CLUSTER, which applies them to every node and keeps them across
@@ -944,6 +950,8 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                     value = str(value).lower()
                 session.execute(f"ALTER CLUSTER WITH {name} = {value}")
                 self.log.info("Cluster config set: %s = %s", name, value)
+                if name == "object_storage_page_cache_size_in_mb":
+                    self.page_cache_limit = int(value) * 1024 * 1024
         for name, value in options.items():
             if name not in self.LOGGED_CLUSTER_CONFIG:
                 continue
@@ -973,6 +981,60 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
         )
         values = [float(line.split()[-1]) for line in result.stdout.splitlines() if line.strip()]
         return sum(values) if values else None
+
+    def prepare_step(self, step_name, overrides):
+        """
+        Apply the part of perf_step_overrides which comes before the step: set the cluster config options, and wait
+        until the DB nodes settle. The S3 counters are logged before and after, so that what the change itself cost
+        (e.g., evicting half of the object storage page cache after its limit was lowered) is measured separately
+        from the step.
+        """
+        if not (cluster_config := overrides.get("cluster_config")) and not overrides.get("settle_minutes"):
+            return
+        self.log_s3_counters(f"prepare_start:{step_name}")
+        if cluster_config:
+            self.set_cluster_config(cluster_config)
+        if minutes := overrides.get("settle_minutes"):
+            self.wait_page_cache_settled(step_name, minutes, overrides.get("settle_timeout_minutes", 60))
+        self.log_s3_counters(f"prepare_end:{step_name}")
+
+    def wait_page_cache_settled(self, step_name, minutes, timeout_minutes):
+        """
+        Wait until, for the given number of minutes in a row, no compaction ran and the object storage page cache of
+        every DB node was within its limit. One check isn't enough: after the limit is lowered, a compaction which
+        frees the space of evicted pages can start a while after the pages were evicted.
+        """
+        start = time.time()
+        settled_since = None
+        while time.time() - start < timeout_minutes * 60:
+            sizes = {node.name: self.page_cache_bytes(node) for node in self.db_cluster.nodes}
+            # A node whose metrics can't be read counts as not settled.
+            within_limit = all(
+                size is not None and (not self.page_cache_limit or size <= self.page_cache_limit)
+                for size in sizes.values()
+            )
+            try:
+                compacting = self.is_compaction_running
+            except Exception as exc:  # noqa: BLE001
+                self.log.warning("Before step %s: failed to check for compactions: %s", step_name, exc)
+                compacting = True
+            self.log.info(
+                "Before step %s, after %d s: page cache bytes %s, limit %s, compactions running: %s",
+                step_name,
+                time.time() - start,
+                sizes,
+                self.page_cache_limit,
+                compacting,
+            )
+            if not within_limit or compacting:
+                settled_since = None
+            elif settled_since is None:
+                settled_since = time.time()
+            if settled_since is not None and time.time() - settled_since >= minutes * 60:
+                self.log.info("Settled before step %s, after %d s", step_name, settled_since - start)
+                return
+            time.sleep(30)
+        self.log.error("Not settled before step %s after %d minutes, starting it anyway", step_name, timeout_minutes)
 
     PAGE_CACHE_STARTUP_LOG_REGEX = (
         r"Counted [0-9]+ bytes in [0-9]+ pages of the object storage page cache"

@@ -1,0 +1,79 @@
+# Runs E-old/E-new: what evicting from the object storage page cache costs, and how good its choice of pages is, with
+# two ways to evict (two Scylla builds, the same test). Run test_read_gradual_increase_load with this file after
+# configurations/aws/s3-page-cache-on.yaml, s3-page-cache-not-experimental.yaml and
+# s3-page-cache-settle-stalls-compaction-log.yaml.
+#
+# One DB node with RF=1: eviction is per shard, so more nodes only multiply the S3 cost. 95M rows of 1 KB, ~98 GB
+# (~14 GB per shard). The table's row cache is off, so that every read reaches the page cache. Reads and overwrites
+# choose keys with the same gaussian distribution in every step (standard deviation 5% of the keys).
+#
+# A scan fills the cache while it is larger than the table. Lowering its limit afterwards leaves a full cache which
+# has to evict, without the expensive warm-up by random reads that a small cache would need.
+#
+# Steps (see perf_step_overrides):
+#   1  13000_1      all hits, 13k reads/s                       30 min   limit 800 GiB
+#   2  unthrottled  all hits                                    10 min
+#   3  13000_2      evicting, 13k reads/s                       75 min   limit 46,700 MB, ~50% of the table
+#   4  13000_3      evicting, 13k reads/s                       40 min   limit 37,400 MB, ~40% of the table
+#   5  25000        evicting, 10k reads/s and 15k overwrites/s  60 min   the same limit, caching on flush
+# Two limits because the two builds keep the cache full to a different average (95% and 87.5% of the limit): with two
+# points per build, they can be compared at equal disk use. The cost of lowering the limit is logged separately
+# (prepare_start and prepare_end in the S3 counters).
+test_duration: 720
+
+n_db_nodes: 1
+n_loaders: 2
+
+pre_create_keyspace: [
+  "CREATE KEYSPACE IF NOT EXISTS keyspace1 WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '1'} AND storage = {'type': 'S3', 'bucket': '$s3_test_bucket', 'endpoint': 's3.us-east-1.amazonaws.com', 'disk_cache': 'pages'};",
+]
+
+post_prepare_cql_cmds: "ALTER TABLE keyspace1.standard1 WITH caching = {'enabled': 'false'}"
+
+prepare_write_cmd: [
+  "cassandra-stress write cl=ALL n=47500000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=1)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=37500/s -col 'size=FIXED(1024) n=FIXED(1)' -pop seq=1..47500000",
+  "cassandra-stress write cl=ALL n=47500000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=1)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=37500/s -col 'size=FIXED(1024) n=FIXED(1)' -pop seq=47500001..95000000",
+]
+
+# The scan fills the cache with the whole table.
+perf_scan_before_warmup: true
+stress_cmd_cache_warmup: []
+
+stress_cmd_r: [
+  "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+  "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+]
+
+perf_gradual_threads: {"read": [1000], "write": 500}
+perf_gradual_throttle_steps: {"read": ['13000', 'unthrottled', '13000', '13000', '25000'], "write": ['25000']}
+perf_gradual_step_duration: {"read": '30m', "write": '30m'}
+
+perf_step_overrides:
+  # A compaction of the cache's table which starts because the cache has been quiet ends before the first step.
+  1:
+    settle_minutes: 15
+  2:
+    duration: '10m'
+  3:
+    cluster_config:
+      object_storage_page_cache_size_in_mb: 46700
+    settle_minutes: 5
+    duration: '75m'
+  4:
+    cluster_config:
+      object_storage_page_cache_size_in_mb: 37400
+    settle_minutes: 5
+    duration: '40m'
+  # The reader is first: the step's latencies come from the first command's HDR files. The writer's are in its
+  # cassandra-stress log and in Prometheus. The commands have their own rates, 25,000/s together.
+  5:
+    cluster_config:
+      object_storage_page_cache_populate_on_flush: true
+    settle_minutes: 1
+    duration: '60m'
+    stress_cmds: [
+      "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads fixed=10000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+      "cassandra-stress write no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=500 fixed=15000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+    ]
+
+perf_s3_counters_interval: 60

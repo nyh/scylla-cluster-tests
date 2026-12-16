@@ -2017,6 +2017,19 @@ class SCTConfiguration(dict):
             "cache's size and max remembered hits, it waits until every DB node logs the new value",
         ),
         dict(
+            name="perf_step_overrides",
+            env="SCT_PERF_STEP_OVERRIDES",
+            type=dict_or_str,
+            help="Changes to single steps of the gradual performance test, by the step's number, counting from 1. "
+            "Before the step: 'cluster_config' sets Scylla cluster config options with ALTER CLUSTER, and "
+            "'settle_minutes' then waits until for that many minutes in a row no compaction ran and every DB "
+            "node's object storage page cache was within its size limit (if this takes more than "
+            "'settle_timeout_minutes', 60 by default, the test logs an error and goes on). For the step itself: "
+            "'stress_cmds' replaces the workload's stress commands, and 'duration' its step duration. Example: "
+            "{3: {'cluster_config': {'object_storage_page_cache_size_in_mb': 46700}, 'settle_minutes': 5, "
+            "'duration': '75m'}}",
+        ),
+        dict(
             name="perf_s3_counters_interval",
             env="SCT_PERF_S3_COUNTERS_INTERVAL",
             type=int,

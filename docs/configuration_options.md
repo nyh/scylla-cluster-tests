@@ -2830,6 +2830,15 @@ Scylla cluster config options which the gradual performance test sets with ALTER
 **type:** dict_or_str
 
 
+## **perf_step_overrides** / SCT_PERF_STEP_OVERRIDES
+
+Changes to single steps of the gradual performance test, by the step's number, counting from 1. Before the step: 'cluster_config' sets Scylla cluster config options with ALTER CLUSTER, and 'settle_minutes' then waits until for that many minutes in a row no compaction ran and every DB node's object storage page cache was within its size limit (if this takes more than 'settle_timeout_minutes', 60 by default, the test logs an error and goes on). For the step itself: 'stress_cmds' replaces the workload's stress commands, and 'duration' its step duration. Example: {3: {'cluster_config': {'object_storage_page_cache_size_in_mb': 46700}, 'settle_minutes': 5, 'duration': '75m'}}
+
+**default:** N/A
+
+**type:** dict_or_str
+
+
 ## **perf_s3_counters_interval** / SCT_PERF_S3_COUNTERS_INTERVAL
 
 If set, the gradual performance test logs the S3 client's and the caches' counters of every DB node at the start and end of every phase, and every this many seconds from the scan or warm-up before the steps to the end of the steps
