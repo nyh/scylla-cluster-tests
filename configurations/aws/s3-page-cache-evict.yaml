@@ -23,6 +23,8 @@ test_duration: 720
 
 n_db_nodes: 1
 n_loaders: 2
+# The test adds no nodes. The default, 3, reserves capacity for 3 more DB nodes, which AWS bills although they never run.
+nemesis_add_node_cnt: 0
 
 pre_create_keyspace: [
   "CREATE KEYSPACE IF NOT EXISTS keyspace1 WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '1'} AND storage = {'type': 'S3', 'bucket': '$s3_test_bucket', 'endpoint': 's3.us-east-1.amazonaws.com', 'disk_cache': 'pages'};",
