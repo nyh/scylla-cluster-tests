@@ -13,7 +13,7 @@
  * @return List of billing project names, or fallback list if fetch fails
  */
 def call() {
-    def fallbackProjects = ['', 'no_billing_project']
+    def fallbackProjects = ['', 'no_billing_project', 'S3 Page Caching']
 
     try {
         // Fetch the YAML file from finops repository using GitHub API
