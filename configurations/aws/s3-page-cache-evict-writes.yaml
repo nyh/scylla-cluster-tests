@@ -1,0 +1,89 @@
+# Run T2 of the eviction test plan: what the object storage page cache costs under writes when it doesn't evict for
+# capacity (only the pages of deleted sstables), and then (T3, T4) under writes while it evicts, with two ways to
+# evict (two Scylla builds, the same test). Run test_read_gradual_increase_load with this file after
+# configurations/aws/s3-page-cache-on.yaml, s3-page-cache-not-experimental.yaml,
+# s3-page-cache-settle-stalls-compaction-log.yaml and s3-page-cache-stress-failures-not-critical.yaml.
+#
+# The node, the data and the key distribution of s3-page-cache-evict.yaml (one DB node with RF=1, 95M rows of 1 KB,
+# ~98 GB, row cache off, gaussian keys with a standard deviation of 5% of the keys), but a warm-up by point reads
+# after the scan.
+#
+# Steps (see perf_step_overrides):
+#   1  13000        all hits, 13k reads/s                                  20 min  limit 800 GiB
+#   2  unthrottled  all hits                                               10 min
+#   3  17500_1      10k reads/s and 7.5k overwrites/s, caching on flush    60 min
+#   4  25000        10k reads/s and 15k overwrites/s                      120 min  (the writes of the EOLD2/ENEW last step)
+#   5  17500_2      step 3's load, limit lowered to 46,700 MB at its start 60 min  ~50% of the table
+# Steps 3 and 4 never evict for capacity: the cache only drops the pages of the sstables which compactions delete.
+# Step 5 lowers the limit without waiting for the cache to shrink (no settle_minutes), so the shrink runs under the
+# load; after it, the step evicts steadily. Steps 3 and 5 have the same load, so their difference is what evicting
+# costs under writes, on the same node.
+test_duration: 720
+
+n_db_nodes: 1
+n_loaders: 2
+# The test adds no nodes. The default, 3, reserves capacity for 3 more DB nodes, which AWS bills although they never run.
+nemesis_add_node_cnt: 0
+
+pre_create_keyspace: [
+  "CREATE KEYSPACE IF NOT EXISTS keyspace1 WITH replication = {'class': 'NetworkTopologyStrategy', 'replication_factor': '1'} AND storage = {'type': 'S3', 'bucket': '$s3_test_bucket', 'endpoint': 's3.us-east-1.amazonaws.com', 'disk_cache': 'pages'};",
+]
+
+post_prepare_cql_cmds: "ALTER TABLE keyspace1.standard1 WITH caching = {'enabled': 'false'}"
+
+prepare_write_cmd: [
+  "cassandra-stress write cl=ALL n=47500000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=1)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=37500/s -col 'size=FIXED(1024) n=FIXED(1)' -pop seq=1..47500000",
+  "cassandra-stress write cl=ALL n=47500000 -schema 'replication(strategy=NetworkTopologyStrategy,replication_factor=1)' -mode connectionsPerHost=8 cql3 native -rate threads=100 throttle=37500/s -col 'size=FIXED(1024) n=FIXED(1)' -pop seq=47500001..95000000",
+]
+
+# The scan fills the cache with the whole table, but reads only the sstables' Data components. The point reads of
+# the warm-up then cache the partition index pages too, so that steps 1 and 2 are all hits (without it, the first
+# step of runs EOLD2/ENEW began at 2,000 misses/s and averaged 96-97% hits). Not measured. At RF=1, CL=ALL = ONE.
+perf_scan_before_warmup: true
+stress_cmd_cache_warmup: [
+  "cassandra-stress read no-warmup cl=ALL n=60000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=500' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+  "cassandra-stress read no-warmup cl=ALL n=60000000 -mode connectionsPerHost=8 cql3 native -rate 'threads=500' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+]
+
+stress_cmd_r: [
+  "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+  "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads $throttle' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+]
+
+perf_gradual_threads: {"read": [1000], "write": 500}
+perf_gradual_throttle_steps: {"read": ['13000', 'unthrottled', '17500', '25000', '17500'], "write": ['25000']}
+perf_gradual_step_duration: {"read": '20m', "write": '20m'}
+
+perf_step_overrides:
+  # A compaction of the cache's table which starts because the cache has been quiet ends before the first step.
+  1:
+    settle_minutes: 15
+  2:
+    duration: '10m'
+  # The reader is first in every step with writes: the step's latencies come from the first command's HDR files. The
+  # writer's are in its cassandra-stress log and in Prometheus.
+  3:
+    cluster_config:
+      object_storage_page_cache_populate_on_flush: true
+    settle_minutes: 1
+    duration: '60m'
+    stress_cmds: [
+      "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads fixed=10000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+      "cassandra-stress write no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=500 fixed=7500/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+    ]
+  4:
+    duration: '120m'
+    stress_cmds: [
+      "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads fixed=10000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+      "cassandra-stress write no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=500 fixed=15000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+    ]
+  5:
+    cluster_config:
+      object_storage_page_cache_size_in_mb: 46700
+    duration: '60m'
+    stress_cmds: [
+      "cassandra-stress read no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=$threads fixed=10000/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+      "cassandra-stress write no-warmup cl=ONE duration=$duration -mode connectionsPerHost=8 cql3 native -rate 'threads=500 fixed=7500/s' -col 'size=FIXED(1024) n=FIXED(1)' -pop 'dist=gauss(1..95000000,47500000,4750000)'",
+    ]
+
+perf_s3_counters_interval: 60

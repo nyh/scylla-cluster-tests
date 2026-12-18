@@ -913,6 +913,19 @@ class PerformanceRegressionPredefinedStepsTest(PerformanceRegressionTest):
                     or (key == "shard" and self.S3_COUNTERS_PER_SHARD.match(name))
                 ]
                 totals[name + (f"{{{','.join(kept)}}}" if kept else "")] += float(value)
+            # The local disk space of each table of the page cache (system_cache.pagecache, pagecache_hits), which
+            # Scylla doesn't export per table for system keyspaces: "disk_bytes{table=<name>}".
+            try:
+                result = node.remoter.run(
+                    "sudo du -s -B1 /var/lib/scylla/data/system_cache/*/ 2>/dev/null",
+                    verbose=False,
+                    ignore_status=True,
+                )
+                for line in result.stdout.splitlines():
+                    if match := re.match(r"^(\d+)\s+\S*/system_cache/(\w+)-[0-9a-f]+/?$", line):
+                        totals[f"disk_bytes{{table={match.group(2)}}}"] += float(match.group(1))
+            except Exception as exc:  # noqa: BLE001
+                self.log.warning("S3 counters %s %s: failed to read the cache's disk use: %s", label, node.name, exc)
             self.log.info(
                 "S3 counters %s %s %s", label, node.name, json.dumps({k: round(v) for k, v in sorted(totals.items())})
             )
